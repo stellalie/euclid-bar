@@ -459,6 +459,23 @@ import Testing
         }
     }
 
+    /// herdr's real `agent list` output (shape from herdr's src/api/schema, AgentInfo and the
+    /// agent_list response, at e8d7d97): every field it sends, optional ones left out as it does.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
+    func herdrRealOutputShape() async throws {
+        let hd = try install("herdr", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let fixture = URL(fileURLWithPath: #filePath.components(separatedBy: "/Tests/")[0] + "/Tests/fixtures/herdr-agent-list.json")
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", "#!/bin/sh\n[ \"$1 $2\" = 'agent list' ] && cat '\(fixture.path)'\nexit 0\n")
+        let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
+        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
+        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
+        #expect(list.items.map(\.run) == ["./focus.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
+        #expect(list.items[2].subtitle == "working · /Users/me/code/api")
+        #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
+    }
+
     /// The herdr badge notifies once per agent that starts waiting on you, never on its first check.
     @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
     func herdrNotifiesWhenAnAgentNeedsYou() async throws {

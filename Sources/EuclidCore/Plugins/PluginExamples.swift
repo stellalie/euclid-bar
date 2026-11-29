@@ -2387,7 +2387,9 @@ notify = "true"     # a notification when an agent starts waiting on you ("false
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
     /// rank, status, target (pane id), name, where (cwd or terminal title), all tab-separated.
     static let herdrLib = #"""
-# Sourced by the herdr scripts. Reads `herdr agent list` (JSON) through jq.
+# Sourced by the herdr scripts. Reads `herdr agent list` (JSON) through jq. Field names checked against
+# herdr's API schema (src/api/schema, Nov 2026): result.agents[] with pane_id, agent_status, name, agent,
+# display_agent, cwd, foreground_cwd and agent_session {agent, kind, value}.
 command -v herdr >/dev/null 2>&1 || { echo "needs herdr: brew install herdr" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "needs jq: brew install jq" >&2; exit 1; }
 

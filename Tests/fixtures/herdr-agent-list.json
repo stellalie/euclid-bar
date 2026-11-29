@@ -1,0 +1,5 @@
+{"id":"cli:request","result":{"type":"agent_list","agents":[
+{"terminal_id":"term_1","agent":"claude","display_agent":"Claude","agent_status":"working","tokens":{"in":"12k"},"agent_session":{"source":"claude","agent":"claude","kind":"id","value":"11111111-aaaa-bbbb-cccc-000000000001"},"workspace_id":"w1","tab_id":"w1:t1","pane_id":"w1:p1","focused":true,"state_change_seq":4,"cwd":"/Users/me/code/api","foreground_cwd":"/Users/me/code/api","revision":42},
+{"terminal_id":"term_2","name":"reviewer","agent":"codex","display_agent":"Codex","agent_status":"blocked","workspace_id":"w1","tab_id":"w1:t2","pane_id":"w1:p2","focused":false,"state_change_seq":9,"foreground_cwd":"/Users/me/code/web","revision":43},
+{"terminal_id":"term_3","agent":"pi","agent_status":"done","workspace_id":"w2","tab_id":"w2:t1","pane_id":"w2:p1","focused":false,"completion_seq":3,"cwd":"/Users/me/code/euclid","revision":7},
+{"terminal_id":"term_4","agent_status":"unknown","workspace_id":"w2","tab_id":"w2:t2","pane_id":"w2:p2","focused":false,"revision":1}]}}
