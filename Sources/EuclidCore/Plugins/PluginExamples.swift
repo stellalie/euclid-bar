@@ -2403,7 +2403,7 @@ agents() {
     | ((.pane_id // .pane.pane_id // .target // .id) | str) as $target
     | select($target != "")
     | [($st | rank), $st, $target,
-       (((.name // .agent_name // .agent_session // .agent // .label) | str) | if . == "" then $target else . end),
+       (((.name // .display_agent // .agent // .title) | str) | if . == "" then $target else . end),
        ((.foreground_cwd // .cwd // .terminal_title) | str)]]
     | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
 }
@@ -2613,15 +2613,19 @@ cli=${EUCLID_SETTING_COMMAND:-claude}
 # herdr names the tab after the session (herdr-run reads this).
 HERDR_RUN_LABEL=$(grep '"type":"ai-title"' "$f" | tail -n 1 | jq -r '.aiTitle // empty' 2>/dev/null | cut -c1-40) || true
 export HERDR_RUN_LABEL=${HERDR_RUN_LABEL:-$cli}
-# Already open? Written to in the last 2 minutes, and exactly one of these agents in herdr is working
-# in its folder: jump to that pane rather than start a second copy of the session.
+# Already open in herdr? Its agent_session names this session (exact), or, for a session written to in
+# the last 2 minutes, exactly one such agent works in its folder: jump to that pane, not a second copy.
 age=$(( $(date +%s) - $(date -r "$f" +%s) ))
-if [ "$age" -lt 120 ] && command -v herdr >/dev/null 2>&1 && list=$(herdr agent list 2>/dev/null); then
-  panes=$(printf '%s' "$list" | jq -r --arg cwd "$cwd" --arg cli "${cli%% *}" '
-    (.result.agents // .result.panes // .agents // .panes // [])[]
-    | select(((.foreground_cwd // .cwd // "") | tostring) == $cwd)
-    | select(((.name // .agent // .agent_name // "") | tostring | ascii_downcase) | contains($cli))
-    | (.pane_id // .target // "") | tostring' 2>/dev/null) || panes=
+if command -v herdr >/dev/null 2>&1 && list=$(herdr agent list 2>/dev/null); then
+  panes=$(printf '%s' "$list" | jq -r --arg id "$id" --arg cwd "$cwd" --arg cli "${cli%% *}" --argjson recent "$([ "$age" -lt 120 ] && echo true || echo false)" '
+    [(.result.agents // .agents // [])[] | select(.pane_id != null)] as $all
+    | ([$all[] | select((.agent_session.value // "") as $v | $v == $id or ($v | endswith("/" + $id + ".jsonl")))]) as $exact
+    | if ($exact | length) > 0 then $exact[0].pane_id
+      elif $recent then [$all[]
+          | select(((.foreground_cwd // .cwd // "") | tostring) == $cwd)
+          | select(((.agent // .display_agent // .name // "") | tostring | ascii_downcase) | contains($cli))
+          | .pane_id] | if length == 1 then .[0] else empty end
+      else empty end' 2>/dev/null) || panes=
   if [ -n "$panes" ] && [ "$(printf '%s\n' "$panes" | wc -l)" -eq 1 ]; then
     case $panes in -*|*[!A-Za-z0-9:_.-]*) ;; *)
       if herdr agent focus "$panes" >/dev/null 2>&1; then

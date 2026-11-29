@@ -409,7 +409,8 @@ import Testing
               {"pane_id":"w1:p1","name":"claude","agent_status":"working","foreground_cwd":"/tmp/api"},
               {"pane_id":"w1:p2","name":"codex","agent_status":"blocked","foreground_cwd":"/tmp/web"},
               {"pane_id":"w2:p1","name":"pi","agent_status":"done","terminal_title":"pi: fix tests"},
-              {"pane_id":"w2:p2","agent_status":"idle"}]}}
+              {"pane_id":"w2:p2","agent_status":"idle"},
+              {"pane_id":"w3:p1","agent":"claude","agent_session":{"source":"claude","agent":"claude","kind":"id","value":"abc"},"agent_status":"idle"}]}}
             JSON
               ;;
               "agent focus") ;;
@@ -421,7 +422,8 @@ import Testing
         let rows = PluginOutput.parse(Data(try await hd.run("./items.sh", bin: bin).utf8)).items
         #expect(rows.first?.title == "Herdr Agents")
         #expect(rows.first?.subtitle == "1 needs you · 1 working · 1 done")
-        #expect(rows.dropFirst().map(\.title) == ["codex", "pi", "claude", "w2:p2"]) // blocked, done, working, idle
+        #expect(rows.dropFirst().map(\.title) == ["codex", "pi", "claude", "w2:p2", "claude"]) // blocked, done, working, idle; an
+                                                                                           // agent_session never stands in for the name
         #expect(rows[1].icon == "🔴")
         #expect(rows[1].subtitle == "needs you · /tmp/web")
         #expect(rows[1].run == "./focus.sh w1:p2")
@@ -431,7 +433,7 @@ import Testing
         let list = try #require(try await open("./agents.sh").view)
         #expect(list.reload == "./agents.sh")
         #expect(list.refreshSeconds == 2)
-        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2"])
+        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1"])
 
         #expect(try await hd.run("./badge.sh", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)
                 == "1 needs you · 1 working · 1 done")
@@ -680,6 +682,13 @@ import Testing
         _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
         #expect(!calls("herdr.calls").contains("agent focus"))
         #expect(calls("herdr-run.calls").hasPrefix("tab sh -c"))
+
+        // herdr knows the session itself (agent_session): exact, so even an old session jumps, in any folder.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(#"{"pane_id":"w9:p9","agent":"claude","foreground_cwd":"/elsewhere","agent_session":{"source":"claude","agent":"claude","kind":"id","value":"\#(id)"}}"#)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86400)], ofItemAtPath: session.path)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(calls("herdr.calls").contains("agent focus w9:p9"))
 
         // Not written to lately: resume, even with a matching pane.
         try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
