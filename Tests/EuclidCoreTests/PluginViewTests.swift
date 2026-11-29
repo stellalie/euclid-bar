@@ -428,7 +428,15 @@ import Testing
         #expect(rows[1].icon == "🔴")
         #expect(rows[1].subtitle == "needs you · /tmp/web")
         #expect(rows[1].run == "./focus.sh w1:p2")
-        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Reply…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        // Reply…: you type the answer; it reaches herdr as one argument, never run.
+        let reply = try #require(rows[1].actions?[1])
+        #expect(reply.arguments?.count == 1)
+        let sent = try await hd.activate(reply, arguments: ["1 $(touch /tmp/pwned) --help"], bin: bin)
+        #expect(sent.effects.first?.notice == "Sent")
+        let replyCalls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(replyCalls.contains("agent prompt w1:p2 1 $(touch /tmp/pwned) --help\n"))
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.activate(reply, arguments: [""], bin: bin) }
         #expect(rows.filter { $0.suggest == true }.map(\.title) == ["codex"]) // only who needs you, on the empty bar
 
         let list = try #require(try await open("./agents.sh").view)

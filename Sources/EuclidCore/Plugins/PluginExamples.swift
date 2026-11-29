@@ -2439,6 +2439,8 @@ row() { # rank status target name where
      icon: $i, run: ("./focus.sh " + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
      actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
+               {title: "Reply…", run: ("./reply.sh " + $t + " \"$1\""), icon: "arrowshape.turn.up.left",
+                arguments: [{type: "text", placeholder: "Your answer: 1, y, or a sentence"}]},
                {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
@@ -2538,6 +2540,19 @@ set -eu
 valid_target "${1:-}"
 echo "{\"view\":\"detail\",\"title\":\"What $1 says · newest at the bottom\",\"code\":true,\"reload\":\"./read.sh $1\",\"refresh_seconds\":2}"
 herdr agent read "$1" --source recent --lines 40 2>&1
+"""#
+
+    static let herdrReply = #"""
+#!/bin/sh
+# ./reply.sh <pane id> <text>: answer an agent from the bar (`herdr agent prompt`: the text, then Enter).
+# Approval prompts differ by agent (Claude's numbered menu, codex's y/n), so you type the answer.
+set -eu
+. ./lib.sh
+valid_target "${1:-}"
+text=${2:-}
+[ -n "$text" ] || { echo "type an answer first" >&2; exit 64; }
+herdr agent prompt "$1" "$text" >/dev/null
+echo '{"notice":"Sent"}'
 """#
 
     static let herdrExplain = #"""
