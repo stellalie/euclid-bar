@@ -46,7 +46,7 @@ public enum PluginGuide {
                    ("shell.sh", dockerShell, true)],
         "herdr": [("plugin.toml", herdrManifest, false), ("lib.sh", herdrLib, false), ("items.sh", herdrItems, true),
                   ("agents.sh", herdrAgents, true), ("badge.sh", herdrBadge, true), ("focus.sh", herdrFocus, true),
-                  ("explain.sh", herdrExplain, true)],
+                  ("explain.sh", herdrExplain, true), ("read.sh", herdrRead, true)],
         "claude-sessions": [("plugin.toml", claudeSessionsManifest, false), ("items.sh", claudeSessionsItems, true),
                             ("resume.sh", claudeSessionsResume, true)],
     ]

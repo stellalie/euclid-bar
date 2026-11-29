@@ -2438,7 +2438,8 @@ row() { # rank status target name where
     {title: $n, subtitle: ([$s, ($w | sub("^" + env.HOME; "~"))] | map(select(. != "")) | join(" · ")),
      icon: $i, run: ("./focus.sh " + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
-     actions: [{title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
+     actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
+               {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
 }
@@ -2526,6 +2527,17 @@ valid_target "$target"
 herdr agent focus "$target" >/dev/null
 app=${EUCLID_SETTING_APP-Ghostty}
 [ -z "$app" ] || open -a "$app" 2>/dev/null || true
+"""#
+
+    static let herdrRead = #"""
+#!/bin/sh
+# ./read.sh <pane id>: the agent's last 40 lines, live (reloads every 2 s), so you can see what a
+# blocked agent is asking without leaving the bar. ↵ copies it; esc goes back to the agents.
+set -eu
+. ./lib.sh
+valid_target "${1:-}"
+echo "{\"view\":\"detail\",\"title\":\"What $1 says · newest at the bottom\",\"code\":true,\"reload\":\"./read.sh $1\",\"refresh_seconds\":2}"
+herdr agent read "$1" --source recent --lines 40 2>&1
 """#
 
     static let herdrExplain = #"""

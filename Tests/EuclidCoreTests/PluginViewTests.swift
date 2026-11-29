@@ -415,6 +415,7 @@ import Testing
               ;;
               "agent focus") ;;
               "agent explain") echo "matched approval prompt" ;;
+              "agent read") echo "Allow edit to src/app.ts? [y/n]  ($3 $4 $5 $6)" ;;
             esac
             """#)
         func open(_ command: String) async throws -> PluginResult { PluginResult.parse(Data(try await hd.run(command, bin: bin).utf8)) }
@@ -427,7 +428,7 @@ import Testing
         #expect(rows[1].icon == "🔴")
         #expect(rows[1].subtitle == "needs you · /tmp/web")
         #expect(rows[1].run == "./focus.sh w1:p2")
-        #expect(rows[1].actions?.map(\.title) == ["Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
         #expect(rows.filter { $0.suggest == true }.map(\.title) == ["codex"]) // only who needs you, on the empty bar
 
         let list = try #require(try await open("./agents.sh").view)
@@ -442,6 +443,10 @@ import Testing
         let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
         #expect(calls.contains("agent focus w1:p2\n"))
         #expect(calls.contains("agent focus w2:p1\n"))
+        let screen = try #require(try await open("./read.sh w1:p2").view)
+        #expect(screen.layout == .detail && screen.refreshSeconds == 2 && screen.reload == "./read.sh w1:p2")
+        #expect(screen.text == "Allow edit to src/app.ts? [y/n]  (w1:p2 --source recent --lines)")
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.run("./read.sh '-x'", bin: bin) }
         let why = try #require(try await open("./explain.sh w1:p2").view)
         #expect(why.text == "matched approval prompt")
         // Ids go into commands, so only plain ids are accepted.
