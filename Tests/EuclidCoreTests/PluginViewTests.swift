@@ -612,7 +612,9 @@ import Testing
         let rows = PluginOutput.parse(Data(try await cs.run("./items.sh", env: env).utf8)).items
         #expect(rows.map(\.title) == ["why is CI red", "Fix login on Safari"]) // newest first; no title → last prompt
         #expect(rows.map(\.id) == ["claude:\(newer)", "claude:\(older)"])
-        #expect(rows[0].subtitle == "/no/such/folder · just now")            // HEAD isn't a branch
+        #expect(rows[0].subtitle == "/no/such/folder · active now")          // HEAD isn't a branch
+        #expect(rows.map(\.icon) == ["⚡", "sparkles"])                        // written to just now
+        #expect(rows.map(\.suggest) == [true, false])                         // only the newest, on the empty bar
         #expect(rows[1].subtitle?.hasSuffix(" · main · 2 h ago") == true)
         #expect(rows[1].run == "./resume.sh \(older)")
         #expect(rows[1].actions?.map(\.title) == ["Resume in Terminal", "Copy Session ID", "Open Folder"])

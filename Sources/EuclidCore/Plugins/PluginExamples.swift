@@ -2557,6 +2557,8 @@ terminal = ""        # empty = a herdr tab if herdr is running, else Ghostty if 
 #!/bin/sh
 # Recent sessions, newest first: one row each, titled by Claude Code's own session title
 # (else your last prompt). Reads only the lines it needs, so big transcripts stay fast.
+# One written to in the last 2 minutes is "active now" (probably open in a terminal already);
+# the newest, if touched in the last 12 hours, also shows on the empty bar.
 set -eu
 command -v jq >/dev/null 2>&1 || { echo "needs jq: brew install jq" >&2; exit 1; }
 dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
@@ -2566,7 +2568,9 @@ case $limit in ''|*[!0-9]*) limit=40 ;; esac
 now=$(date +%s)
 mtime() { date -r "$1" +%s; }  # macOS and GNU alike
 # shellcheck disable=SC2012 # session file names are UUIDs
+n=0
 ls -t "$dir"/*/*.jsonl 2>/dev/null | head -n "$limit" | while IFS= read -r f; do
+  n=$((n + 1))
   id=$(basename "$f" .jsonl)
   case $id in *[!0-9a-fA-F-]*) continue ;; esac
   {
@@ -2574,18 +2578,19 @@ ls -t "$dir"/*/*.jsonl 2>/dev/null | head -n "$limit" | while IFS= read -r f; do
     grep '"type":"ai-title"' "$f" | tail -n 1 || true
     grep '"type":"summary"' "$f" | tail -n 1 || true
     grep '"lastPrompt":' "$f" | tail -n 1 || true
-  } | jq -cs --arg id "$id" --argjson age "$(( now - $(mtime "$f") ))" '
+  } | jq -cs --arg id "$id" --argjson age "$(( now - $(mtime "$f") ))" --argjson newest "$([ "$n" = 1 ] && echo true || echo false)" '
     def clip: gsub("\\s+"; " ") | if length > 90 then .[:89] + "…" else . end;
     (map(.cwd // empty) | first // "") as $cwd
     | (map(.gitBranch // empty) | first // "") as $branch
     | ((map(.aiTitle // empty) | last) // (map(.summary // empty) | last) // (map(.lastPrompt // empty) | last)
        // ("Session " + $id[:8])) as $title
-    | (if $age < 60 then "just now" elif $age < 3600 then "\($age / 60 | floor) min ago"
+    | (if $age < 120 then "active now" elif $age < 3600 then "\($age / 60 | floor) min ago"
        elif $age < 86400 then "\($age / 3600 | floor) h ago" else "\($age / 86400 | floor) d ago" end) as $when
     | ($cwd | sub("^" + env.HOME; "~")) as $where
     | {title: ($title | clip),
        subtitle: ([$where, $branch, $when] | map(select(. != "" and . != "HEAD")) | join(" · ")),
-       icon: "sparkles", run: ("./resume.sh " + $id), id: ("claude:" + $id), label: "Claude",
+       icon: (if $age < 120 then "⚡" else "sparkles" end), run: ("./resume.sh " + $id), id: ("claude:" + $id), label: "Claude",
+       suggest: ($newest and $age < 43200),   # the latest session, from today: on the empty bar
        actions: ([{title: "Resume in Terminal", run: ("./resume.sh " + $id), icon: "terminal"},
                   {title: "Copy Session ID", copy: $id, icon: "doc.on.doc"}]
                  + (if $cwd != "" then [{title: "Open Folder", open: $cwd, icon: "folder"}] else [] end))}'
