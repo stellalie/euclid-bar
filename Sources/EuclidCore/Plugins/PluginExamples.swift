@@ -2570,9 +2570,9 @@ mtime() { date -r "$1" +%s; }  # macOS and GNU alike
 # shellcheck disable=SC2012 # session file names are UUIDs
 n=0
 ls -t "$dir"/*/*.jsonl 2>/dev/null | head -n "$limit" | while IFS= read -r f; do
-  n=$((n + 1))
   id=$(basename "$f" .jsonl)
-  case $id in *[!0-9a-fA-F-]*) continue ;; esac
+  case $id in *[!0-9a-fA-F-]*) continue ;; esac  # not a session
+  n=$((n + 1))
   {
     grep -m 1 '"cwd":' "$f" || echo '{}'
     grep '"type":"ai-title"' "$f" | tail -n 1 || true
@@ -2599,7 +2599,8 @@ done
 
     static let claudeSessionsResume = #"""
 #!/bin/sh
-# ./resume.sh <session id>: `claude --resume <id>` in a new terminal, in the session's own folder.
+# ./resume.sh <session id>: `claude --resume <id>` in a new terminal, in the session's own folder;
+# or, when it's already running in a herdr pane, that pane.
 set -eu
 id=${1:-}
 case $id in ''|*[!0-9a-fA-F-]*) echo "usage: resume.sh <session id>" >&2; exit 64 ;; esac
@@ -2612,6 +2613,25 @@ cli=${EUCLID_SETTING_COMMAND:-claude}
 # herdr names the tab after the session (herdr-run reads this).
 HERDR_RUN_LABEL=$(grep '"type":"ai-title"' "$f" | tail -n 1 | jq -r '.aiTitle // empty' 2>/dev/null | cut -c1-40) || true
 export HERDR_RUN_LABEL=${HERDR_RUN_LABEL:-$cli}
+# Already open? Written to in the last 2 minutes, and exactly one of these agents in herdr is working
+# in its folder: jump to that pane rather than start a second copy of the session.
+age=$(( $(date +%s) - $(date -r "$f" +%s) ))
+if [ "$age" -lt 120 ] && command -v herdr >/dev/null 2>&1 && list=$(herdr agent list 2>/dev/null); then
+  panes=$(printf '%s' "$list" | jq -r --arg cwd "$cwd" --arg cli "${cli%% *}" '
+    (.result.agents // .result.panes // .agents // .panes // [])[]
+    | select(((.foreground_cwd // .cwd // "") | tostring) == $cwd)
+    | select(((.name // .agent // .agent_name // "") | tostring | ascii_downcase) | contains($cli))
+    | (.pane_id // .target // "") | tostring' 2>/dev/null) || panes=
+  if [ -n "$panes" ] && [ "$(printf '%s\n' "$panes" | wc -l)" -eq 1 ]; then
+    case $panes in -*|*[!A-Za-z0-9:_.-]*) ;; *)
+      if herdr agent focus "$panes" >/dev/null 2>&1; then
+        open -a Ghostty >/dev/null 2>&1 || true
+        echo '{"notice":"Already open in herdr: jumped to it"}'
+        exit 0
+      fi ;;
+    esac
+  fi
+fi
 term=${EUCLID_SETTING_TERMINAL:-}
 if [ -z "$term" ] && command -v herdr-run >/dev/null 2>&1 && herdr workspace list >/dev/null 2>&1; then
   term="herdr-run tab"   # herdr is running: open it there, where the herdr plugin sees it

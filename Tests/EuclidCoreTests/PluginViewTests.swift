@@ -607,6 +607,8 @@ import Testing
             {"type":"last-prompt","lastPrompt":"why is   CI red"}
             """.write(to: project.appendingPathComponent("\(newer).jsonl"), atomically: true, encoding: .utf8)
         try "not a session".write(to: project.appendingPathComponent("notes.jsonl"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], // newest file, not a session
+                                              ofItemAtPath: project.appendingPathComponent("notes.jsonl").path)
 
         let env = ["CLAUDE_CONFIG_DIR": home.path]
         let rows = PluginOutput.parse(Data(try await cs.run("./items.sh", env: env).utf8)).items
@@ -633,6 +635,58 @@ import Testing
         // Ids go into commands, so only UUID characters are accepted.
         await #expect(throws: PluginRunner.Failure.self) { _ = try await resume.run("./resume.sh 'a;b'", env: env) }
         await #expect(throws: PluginRunner.Failure.self) { _ = try await resume.run("./resume.sh 0000", env: env) }
+    }
+
+    /// An "active now" session already running in a herdr pane: ↵ jumps there instead of a second copy.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
+    func activeSessionJumpsToItsHerdrPane() async throws {
+        let cs = try install("claude-sessions")
+        defer { try? FileManager.default.removeItem(at: cs.dir) }
+        let home = cs.dir.appendingPathComponent("claude")
+        let project = home.appendingPathComponent("projects/-code-api")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let id = "33333333-aaaa-bbbb-cccc-000000000003"
+        let session = project.appendingPathComponent("\(id).jsonl")
+        try #"{"type":"user","cwd":"\#(cs.dir.path)"}"#.write(to: session, atomically: true, encoding: .utf8)
+        let bin = cs.dir.appendingPathComponent("bin")
+        try script(bin, "claude", "#!/bin/sh\nexit 0\n")
+        try script(bin, "herdr-run", "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/herdr-run.calls\"\n")
+        func herdr(_ agents: String) throws {
+            try script(bin, "herdr", """
+                #!/bin/sh
+                echo "$*" >> "$(dirname "$0")/herdr.calls"
+                case "$1 $2" in
+                  "agent list") echo '{"result":{"agents":[\(agents)]}}' ;;
+                  *) exit 0 ;;
+                esac
+                """)
+        }
+        func calls(_ name: String) -> String {
+            (try? String(contentsOf: bin.appendingPathComponent(name), encoding: .utf8)) ?? ""
+        }
+        let env = ["CLAUDE_CONFIG_DIR": home.path]
+        let here = #"{"pane_id":"w1:p3","name":"claude","foreground_cwd":"\#(cs.dir.path)"}"#
+
+        // Running in herdr, in its folder: focus that pane, no new tab.
+        try herdr(here + #",{"pane_id":"w1:p4","name":"claude","foreground_cwd":"/elsewhere"}"#)
+        let jumped = PluginResult.parse(Data(try await cs.run("./resume.sh \(id)", env: env, bin: bin).utf8))
+        #expect(jumped.effects.first?.notice == "Already open in herdr: jumped to it")
+        #expect(calls("herdr.calls").contains("agent focus w1:p3"))
+        #expect(calls("herdr-run.calls").isEmpty)
+
+        // Two claude agents in that folder: can't tell which, so resume as before.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(here + #",{"pane_id":"w2:p1","name":"claude","foreground_cwd":"\#(cs.dir.path)"}"#)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(!calls("herdr.calls").contains("agent focus"))
+        #expect(calls("herdr-run.calls").hasPrefix("tab sh -c"))
+
+        // Not written to lately: resume, even with a matching pane.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(here)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: session.path)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(!calls("herdr.calls").contains("agent focus"))
     }
 
     /// The `github` example against a fake `gh` that answers with canned JSON through the real `jq`.
