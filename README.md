@@ -179,6 +179,12 @@ Then press **`⌥Space`**. Euclid updates itself, so `brew upgrade` skips it. Or
    ```sh
    alias euclid-bar=/Applications/Euclid.app/Contents/MacOS/euclid-bar
    ```
+   Tab completion (flags, tools, your themes, plugins) for zsh, bash or fish:
+   ```sh
+   mkdir -p ~/.zfunc && euclid-bar --completions zsh > ~/.zfunc/_euclid-bar  # then fpath=(~/.zfunc $fpath) before compinit
+   euclid-bar --completions bash > ~/.local/share/bash-completion/completions/euclid-bar
+   euclid-bar --completions fish > ~/.config/fish/completions/euclid-bar.fish
+   ```
    Installed before v1.2? Updates keep your copy at `/Applications/euclid-bar.app`; rename it to
    `Euclid.app` in Finder whenever you like (settings, permissions and updates carry over).
 4. Press **`⌥Space`**. The 🧠 in your menu bar has *Edit Config…*, *Check for Updates…*,
@@ -226,8 +232,9 @@ run  = 'printf %s "$1" | jq . | pbcopy'
 ```
 
 `ghostty-run` is a small script Euclid installs into `~/.config/euclid/bin` (on `PATH` for every
-action). Read it, tweak it, or drop your own scripts next to it. Using herdr? Copy
-[`docs/recipes/herdr-run`](docs/recipes/herdr-run) there.
+action). Read it, tweak it, or drop your own scripts next to it. Using herdr? `herdr-run tab|split`
+sits next to it and does the same in a herdr pane; the `handoff` and `claude-sessions` plugins open
+agents there on their own while herdr is running, so the `herdr` plugin can tell you when they need you.
 
 ## Configuration
 
@@ -371,6 +378,14 @@ Validate it from a terminal (great in dotfiles CI):
 theme = "tokyo-night"
 ```
 
+Or from a terminal, with the panel open to watch it change:
+
+```sh
+euclid-bar --theme              # lists them, * marks yours
+euclid-bar --theme nord         # sets [appearance] theme, keeping the rest of config.toml
+while sleep 2; do euclid-bar --theme --next; done   # tour them all; ⌃C on the one you like
+```
+
 | Theme | Look |
 |---|---|
 | `default` | The system look: glass, your accent colour, light or dark with macOS |
@@ -496,6 +511,16 @@ args    = ["--mcp"]
 | `search_browser_history` | Titles and URLs from every browser |
 | `euclid_config` | Your config.toml, plugins and any problems Euclid finds |
 | `euclid_guide` | The settings or plugin guide (the same as `AGENTS.md`) |
+| `euclid_shortcuts` | Every key, source, action, alias and keyword in your setup, as `⌘/` shows it |
+
+The same tools work from a shell or a script, no agent needed:
+
+```sh
+euclid-bar --tool                                   # lists them
+euclid-bar --tool search_clipboard query=kubectl limit=3
+euclid-bar --tool search_browser_history query="rebase" | head
+euclid-bar --tool euclid_shortcuts                  # your ⌘/ list, in the terminal
+```
 
 Connected agents also learn your Euclid setup as they start: ask "open Euclid with ⌥Space" or
 "add my GitLab MRs to Euclid" and they read your files, edit them and check the change. In
