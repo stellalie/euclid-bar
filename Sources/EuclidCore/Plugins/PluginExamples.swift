@@ -2572,7 +2572,7 @@ printf '%s\n' "$screen" | awk '
   END { for (i = 1; i <= k; i++) printf "%s\t%s\n", num[i], text[i] }' |
 while IFS="$(printf '\t')" read -r n label; do
   jq -cn --arg t "$t" --arg n "$n" --arg l "$label" \
-    '{title: ($l | gsub("^\\s+|\\s+$"; "")), subtitle: ("Sends " + $n), icon: $n, run: ("./reply.sh " + $t + " " + $n), id: ("answer:" + $n)}'
+    '{title: ($l | gsub("^\\s+|\\s+$"; "")), subtitle: ("Sends " + $n), icon: ($n + ".circle"), run: ("./reply.sh " + $t + " " + $n), id: ("answer:" + $n)}'
 done
 if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
   echo "{\"title\":\"Yes\",\"subtitle\":\"Sends y\",\"icon\":\"checkmark\",\"run\":\"./reply.sh $t y\",\"id\":\"answer:y\"}"
