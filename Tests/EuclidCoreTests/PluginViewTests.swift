@@ -514,7 +514,11 @@ import Testing
         let hd = try install("herdr", settings: ["app": ""])
         defer { try? FileManager.default.removeItem(at: hd.dir) }
         let bin = hd.dir.appendingPathComponent("bin")
-        try script(bin, "herdr", "#!/bin/sh\ncat \"$(dirname \"$0\")/agents.json\"\n")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then cat "$d/screen-$3" 2>/dev/null; else cat "$d/agents.json"; fi
+            """)
         // A fake terminal-notifier, first on PATH: a real one (CI runners have it) never runs.
         try script(bin, "terminal-notifier", """
             #!/bin/sh
@@ -556,12 +560,32 @@ import Testing
                             "'\(bin.path)/herdr' agent focus 'w9:p1' && open -a 'Ghostty'"])
         #expect(notified() == ["codex needs you", "claude needs you", "pi needs you"])
 
+        // The banner says what it asks: the last question on its screen, not a menu choice, and never run.
+        try """
+            Earlier: should I run the tests? Done.
+            ╭──────────────────────────────────────╮
+            │ Do you want to make this edit to app.ts?  │
+            │ ❯ 1. Yes                               │
+            │   2. Yes, and don't ask again?         │
+            ╰──────────────────────────────────────╯
+            """.write(to: bin.appendingPathComponent("screen-w9:p2"), atomically: true, encoding: .utf8)
+        try String(repeating: "$(touch /tmp/pwned) é ", count: 20).appending("?")
+            .write(to: bin.appendingPathComponent("screen-w9:p3"), atomically: true, encoding: .utf8)
+        try agents([("w9:p2", "reviewer", "blocked"), ("w9:p3", "pi", "blocked")])
+        _ = try await clicky.run("./badge.sh", bin: bin)
+        let asked = notified().suffix(2)
+        #expect(asked.first == "reviewer needs you: Do you want to make this edit to app.ts?")
+        #expect(asked.last?.hasPrefix("pi needs you: $(touch /tmp/pwned) é") == true)
+        #expect(asked.last?.hasSuffix("…") == true)
+        #expect(asked.last.map { $0.count == "pi needs you: ".count + 100 } == true)
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
+
         let quiet = try install("herdr", settings: ["app": "", "notify": "false"])
         defer { try? FileManager.default.removeItem(at: quiet.dir) }
         _ = try await quiet.run("./badge.sh", bin: bin)
         try agents([("w1:p3", "pi", "blocked")])
         _ = try await quiet.run("./badge.sh", bin: bin)
-        #expect(notified().count == 3)
+        #expect(notified().count == 5)
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.

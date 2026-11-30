@@ -2427,6 +2427,14 @@ status_text() {
   case $1 in blocked) echo "needs you" ;; done) echo "done" ;; working) echo "working" ;; idle) echo "idle" ;; *) echo "unknown" ;; esac
 }
 
+# What a waiting agent asks: the last line on its screen with a "?" that isn't a menu choice
+# ("Do you want to make this edit to app.ts?"), at most 100 characters; empty if none.
+question() {
+  herdr agent read "$1" --source visible --lines 30 2>/dev/null |
+    awk '{ sub(/^[ \t│|>❯›»*•]+/, ""); sub(/[ \t│|]+$/, "") } /\?/ && !/^[1-9][.)] / { q = $0 } END { print q }' |
+    jq -Rr 'if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
+}
+
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
 valid_target() {
   case $1 in ''|-*|*[!A-Za-z0-9:_.-]*) echo "not a herdr agent: $1" >&2; exit 64 ;; esac
@@ -2495,14 +2503,17 @@ if [ -f "$seen" ]; then
   printf '%s\n' "$blocked" | while IFS="$tab" read -r target name; do
     [ -n "$target" ] && ! grep -qxF "$target" "$seen" || continue
     case $target in -*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    # Its question in the banner, so you can tell an approval from a crash without switching.
+    asks=$(question "$target")
+    message="$name needs you${asks:+: $asks}"
     if [ -n "$notifier" ]; then
       # A click jumps to the agent. The target is a plain id (checked above); the app is quoted.
       jump="'$herdr' agent focus '$target'"
       case $app in *"'"*) ;; ?*) jump="$jump && open -a '$app'" ;; esac
-      "$notifier" -title Herdr -message "$name needs you" -group "herdr-$target" -execute "$jump" >/dev/null 2>&1 || true
+      "$notifier" -title Herdr -message "$message" -group "herdr-$target" -execute "$jump" >/dev/null 2>&1 || true
     else
       # The name is an argument, never part of the script text.
-      osascript - "Herdr" "$name needs you" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+      osascript - "Herdr" "$message" >/dev/null 2>&1 <<'APPLESCRIPT' || true
 on run argv
   display notification (item 2 of argv) with title (item 1 of argv)
 end run
