@@ -436,16 +436,19 @@ import Testing
                                                                                            // agent_session never stands in for the name
         #expect(rows[1].icon == "🔴")
         #expect(rows[1].subtitle == "needs you · /tmp/web")
-        #expect(rows[1].run == "./focus.sh w1:p2")
+        #expect(rows[1].run == "./answers.sh w1:p2") // ↵ on one that needs you: its answers
+        #expect(rows[2].run == "./focus.sh w2:p1")   // any other: its pane
         #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
         // Answer…: the choices on the agent's screen, one row each, plus a typed reply.
         let answers = try #require(try await open("./answers.sh w1:p2").view)
         #expect(answers.items.map(\.title) == ["Yes", "Yes, and don't ask again this session", "No, and tell Claude what to do differently",
-                                               "Yes", "No", "Type a reply…"])
-        #expect(answers.items.map(\.subtitle) == ["Sends 1", "Sends 2", "Sends 3", "Sends y", "Sends n", "Anything else, sent as you type it"])
+                                               "Yes", "No", "Jump to Pane", "Type a reply…"])
+        #expect(answers.items.map(\.subtitle) == ["Sends 1", "Sends 2", "Sends 3", "Sends y", "Sends n", "See it all in herdr", "Anything else, sent as you type it"])
         _ = try await hd.activate(answers.items[1], bin: bin)
+        // The badge's click: the answers of the first agent that needs you.
+        #expect(try await open("./answers.sh next").view?.title == "Answer w1:p2")
         // A typed reply reaches herdr as one argument, never run.
-        let typed = answers.items[5]
+        let typed = answers.items[6]
         #expect(typed.arguments?.count == 1)
         let sent = try await hd.activate(typed, arguments: ["1 $(touch /tmp/pwned) --help"], bin: bin)
         #expect(sent.effects.first?.notice == "Sent")
@@ -500,7 +503,7 @@ import Testing
         let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
         #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
         #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
-        #expect(list.items.map(\.run) == ["./focus.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
+        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
         #expect(list.items[2].subtitle == "working · /Users/me/code/api")
         #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
     }

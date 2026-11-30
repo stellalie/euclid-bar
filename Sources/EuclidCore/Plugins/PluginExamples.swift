@@ -2366,7 +2366,7 @@ fi
 
     static let herdrManifest = #"""
 name = "Herdr"
-description = "Your herdr coding agents, live: the ones waiting on you come first, ↵ jumps to the agent's pane. Needs herdr (brew install herdr) and jq."
+description = "Your herdr coding agents, live: the ones waiting on you come first. ↵ answers one that needs you (its own choices, one key each) or jumps to its pane. Needs herdr (brew install herdr) and jq."
 
 [source]
 run = "./items.sh"
@@ -2376,7 +2376,7 @@ refresh_minutes = 1
 run   = "./badge.sh"
 icon  = "person.2.wave.2"
 refresh_minutes = 1
-click = "./focus.sh next"  # jumps to the agent that needs you
+click = "./answers.sh next"  # answers the agent that needs you (or jumps to one that is done)
 
 [settings]
 app    = "Ghostty"  # the terminal running herdr, brought to the front on ↵ (empty = don't)
@@ -2436,7 +2436,7 @@ valid_target() {
 row() { # rank status target name where
   jq -cn --arg st "$2" --arg t "$3" --arg n "$4" --arg w "$5" --arg i "$(icon "$2")" --arg s "$(status_text "$2")" '
     {title: $n, subtitle: ([$s, ($w | sub("^" + env.HOME; "~"))] | map(select(. != "")) | join(" · ")),
-     icon: $i, run: ("./focus.sh " + $t), id: ("herdr:" + $t), label: "Herdr",
+     icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
      actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
                {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
@@ -2559,10 +2559,15 @@ echo '{"notice":"Sent"}'
 # ./answers.sh <pane id>: what the agent is asking, as answers you pick with ↵. Reads its screen:
 # a numbered menu (Claude Code's "1. Yes / 2. Yes, and don't ask again") gives one row per choice,
 # a [y/n] prompt gives Yes and No; "Type a reply…" is always there for anything else.
+# ./answers.sh next: the first agent that needs you (none: jumps to one that is done, like focus.sh next).
 set -eu
 . ./lib.sh
-valid_target "${1:-}"
-t=$1
+t=${1:-}
+if [ "$t" = next ]; then
+  t=$(agents | awk -F '\t' '$2 == "blocked" { print $3; exit }')
+  [ -n "$t" ] || exec ./focus.sh next
+fi
+valid_target "$t"
 screen=$(herdr agent read "$t" --source visible --lines 30 2>/dev/null) || screen=""
 echo "{\"view\":\"list\",\"title\":\"Answer $t\",\"placeholder\":\"Pick an answer…\"}"
 # The last menu on screen: numbering that starts again at 1 replaces the one before (scrollback).
@@ -2578,6 +2583,8 @@ if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]';
   echo "{\"title\":\"Yes\",\"subtitle\":\"Sends y\",\"icon\":\"checkmark\",\"run\":\"./reply.sh $t y\",\"id\":\"answer:y\"}"
   echo "{\"title\":\"No\",\"subtitle\":\"Sends n\",\"icon\":\"xmark\",\"run\":\"./reply.sh $t n\",\"id\":\"answer:n\"}"
 fi
+jq -cn --arg t "$t" '{title: "Jump to Pane", subtitle: "See it all in herdr", icon: "arrow.up.right.square",
+  run: ("./focus.sh " + $t), id: "answer:focus"}'
 jq -cn --arg t "$t" '{title: "Type a reply…", subtitle: "Anything else, sent as you type it", icon: "keyboard",
   run: ("./reply.sh " + $t + " \"$1\""), id: "answer:type",
   arguments: [{type: "text", placeholder: "Your answer"}]}'
