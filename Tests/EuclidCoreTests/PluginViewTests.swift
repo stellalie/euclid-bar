@@ -589,6 +589,52 @@ import Testing
         #expect(notified().count == 5)
     }
 
+    /// herdr's own state label wins over ours; a waiting agent's screen is read once per state, not every refresh.
+    @Test func herdrUsesItsLabelsAndReadsEachQuestionOnce() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            case "$1 $2" in
+              "agent list") cat "$d/agents.json" ;;
+              "agent read") echo "$3" >> "$d/reads"; cat "$d/screen" ;;
+            esac
+            """)
+        func state(seq: Int, labels: String = "{}") throws {
+            try #"""
+                {"result":{"agents":[
+                  {"pane_id":"w1:p1","name":"claude","agent_status":"blocked","state_change_seq":\#(seq),
+                   "state_labels":\#(labels),"foreground_cwd":"/tmp/api"},
+                  {"pane_id":"w1:p2","name":"codex","agent_status":"working","state_labels":{"working":"Thinking hard"}},
+                  {"pane_id":"w1:p3","name":"old","agent_status":"blocked"}]}}
+                """#.write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func reads() -> [String] {
+            ((try? String(contentsOf: bin.appendingPathComponent("reads"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func rows() async throws -> [PluginItem] { try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view).items }
+        try "Edit app.ts?\n❯ 1. Yes\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+
+        try state(seq: 4, labels: #"{"blocked":"Waiting for approval"}"#)
+        var list = try await rows()
+        #expect(list.map(\.subtitle) == ["Answer All 2" == list.first?.title ? "Every agent that needs you, in one list" : nil,
+                                         "Waiting for approval · Edit app.ts?", "needs you · Edit app.ts?",
+                                         "Thinking hard"].compactMap { $0 })
+        _ = try await rows()
+        _ = try await rows()
+        // w1:p1 (seq 4) read once; w1:p3 reports no seq (an older herdr), so it's read every time.
+        #expect(reads().filter { $0 == "w1:p1" }.count == 1)
+        #expect(reads().filter { $0 == "w1:p3" }.count == 3)
+
+        try "Run the migration?\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+        try state(seq: 6) // its state moved on: read again; no label from the agent: ours
+        list = try await rows()
+        #expect(list[1].subtitle == "needs you · Run the migration?")
+        #expect(reads().filter { $0 == "w1:p1" }.count == 2)
+    }
+
     /// Answer All: every waiting agent's choices in one live list; the badge opens it when several wait.
     @Test func herdrAnswerAll() async throws {
         let hd = try install("herdr", settings: ["app": "", "notify": "false"])

@@ -2404,7 +2404,10 @@ agents() {
     | ($st | if . == "" then "unknown" else . end) as $st
     | ((.pane_id // .pane.pane_id // .target // .id) | str) as $target
     | select($target != "")
-    | [($st | rank), $st, $target,
+    | [($st | rank), $st, $target, (.state_change_seq // 0),
+       # the label herdr shows for the state when the agent reports one ("Waiting for approval"), else ours.
+       ((.state_labels // {})[$st] // {"blocked": "needs you", "done": "done", "working": "working", "idle": "idle"}[$st]
+        // "unknown" | str | if . == "" then "unknown" else . end),
        (((.name // .display_agent // .agent // .title) | str) | if . == "" then $target else . end),
        ((.foreground_cwd // .cwd // .terminal_title) | str)]]
     | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
@@ -2423,10 +2426,6 @@ icon() {
   case $1 in blocked) echo "🔴" ;; done) echo "🟢" ;; working) echo "🟡" ;; idle) echo "⚪️" ;; *) echo "❔" ;; esac
 }
 
-status_text() {
-  case $1 in blocked) echo "needs you" ;; done) echo "done" ;; working) echo "working" ;; idle) echo "idle" ;; *) echo "unknown" ;; esac
-}
-
 # What a waiting agent asks: the last line on its screen with a "?" that isn't a menu choice
 # ("Do you want to make this edit to app.ts?"), at most 100 characters; empty if none.
 question() {
@@ -2435,16 +2434,32 @@ question() {
     jq -Rr 'if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
 }
 
+# question, read once per state: the answer is kept until herdr's state_change_seq for the agent moves on,
+# so the live list (every 2 s) doesn't read every waiting agent's screen again. <pane id> <seq>
+asked() {
+  cache="${TMPDIR:-/tmp}/euclid-herdr-asked-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
+  if [ "${2:-0}" != 0 ] && [ -f "$cache" ]; then
+    hit=$(awk -F '\t' -v t="$1" -v s="$2" '$1 == t && $2 == s { print $3; f = 1; exit } END { exit !f }' "$cache") &&
+      { printf '%s\n' "$hit"; return; }
+  fi
+  q=$(question "$1")
+  if [ "${2:-0}" != 0 ]; then
+    { [ -f "$cache" ] && awk -F '\t' -v t="$1" '$1 != t' "$cache"; printf '%s\t%s\t%s\n' "$1" "$2" "$q"; } > "$cache.$$" &&
+      mv -f "$cache.$$" "$cache"
+  fi
+  printf '%s\n' "$q"
+}
+
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
 valid_target() {
   case $1 in ''|-*|*[!A-Za-z0-9:_.-]*) echo "not a herdr agent: $1" >&2; exit 64 ;; esac
 }
 
 # One agent as a JSON item, with ⌘K actions.
-row() { # rank status target name where
+row() { # rank status target seq status-text name where
   # One that needs you shows what it asks instead of its folder: you see the question in the bar.
-  q=""; [ "$2" != blocked ] || q=$(question "$3")
-  jq -cn --arg st "$2" --arg t "$3" --arg n "$4" --arg w "$5" --arg q "$q" --arg i "$(icon "$2")" --arg s "$(status_text "$2")" '
+  q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
+  jq -cn --arg st "$2" --arg t "$3" --arg s "$5" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else ($w | sub("^" + env.HOME; "~")) end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
@@ -2464,8 +2479,8 @@ set -eu
 list=$(agents)
 summary=$(printf '%s\n' "$list" | summary)
 echo "{\"title\":\"Herdr Agents\",\"subtitle\":\"${summary:-No agent needs you}\",\"run\":\"./agents.sh\",\"icon\":\"person.2.wave.2\",\"id\":\"herdr:agents\"}"
-printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target name where; do
-  [ -n "$target" ] && row "$rank" "$st" "$target" "$name" "$where"
+printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target seq stext name where; do
+  [ -n "$target" ] && row "$rank" "$st" "$target" "$seq" "$stext" "$name" "$where"
 done
 exit 0
 """#
@@ -2482,8 +2497,8 @@ waiting=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked"' | grep -c . || t
 if [ "$waiting" -gt 1 ]; then
   echo "{\"title\":\"Answer All $waiting\",\"subtitle\":\"Every agent that needs you, in one list\",\"icon\":\"checklist\",\"run\":\"./answers.sh all\",\"id\":\"herdr:answer-all\"}"
 fi
-printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target name where; do
-  [ -n "$target" ] && row "$rank" "$st" "$target" "$name" "$where"
+printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target seq stext name where; do
+  [ -n "$target" ] && row "$rank" "$st" "$target" "$seq" "$stext" "$name" "$where"
 done
 exit 0
 """#
@@ -2498,7 +2513,7 @@ list=$(agents 2>/dev/null) || exit 0
 printf '%s\n' "$list" | summary
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
-blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 }')
+blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $6 }')
 # Kept outside the plugin folder, so writing it never looks like an edit to Euclid.
 # terminal-notifier (brew install terminal-notifier) makes a click jump to the agent; else osascript.
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
@@ -2606,7 +2621,7 @@ tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 t=${1:-}
 if [ "$t" = next ] || [ "$t" = all ]; then
-  waiting=$(agents | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 }')
+  waiting=$(agents | awk -F '\t' '$2 == "blocked" { print $3 "\t" $6 }')
   if [ "$t" = next ]; then
     case $(printf '%s' "$waiting" | grep -c .) in
       0) exec ./focus.sh next ;;
