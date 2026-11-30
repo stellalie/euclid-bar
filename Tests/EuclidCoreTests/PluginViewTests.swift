@@ -628,6 +628,13 @@ import Testing
         #expect(reads().filter { $0 == "w1:p1" }.count == 1)
         #expect(reads().filter { $0 == "w1:p3" }.count == 3)
 
+        // How long it has waited: from when Euclid first saw the state (here, 12 minutes ago).
+        let since = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        try "w1:p1\t4\t\(Int(Date().timeIntervalSince1970) - 12 * 60 - 5)\n".write(toFile: since, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: since) }
+        #expect(try await rows()[1].subtitle == "Waiting for approval (12 min) · Edit app.ts?")
+        #expect(try await rows()[2].subtitle == "needs you · Edit app.ts?") // no seq from herdr: no age
+
         try "Run the migration?\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
         try state(seq: 6) // its state moved on: read again; no label from the agent: ours
         list = try await rows()

@@ -2455,6 +2455,25 @@ asked() {
   printf '%s\n' "$q"
 }
 
+# How long it has been in its state: "12 min", "2 h"; empty under a minute or without herdr's seq.
+# Counted from when Euclid first listed it in that state, so it can be up to a refresh late. <pane id> <seq>
+waited() {
+  [ "${2:-0}" != 0 ] || return 0
+  since="${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
+  now=$(date +%s)
+  at=$( [ -f "$since" ] && awk -F '\t' -v t="$1" -v s="$2" '$1 == t && $2 == s { print $3; exit }' "$since") || at=""
+  if [ -z "$at" ]; then
+    at=$now
+    { [ -f "$since" ] && awk -F '\t' -v t="$1" '$1 != t' "$since"; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$since.$$" &&
+      mv -f "$since.$$" "$since"
+  fi
+  age=$(( now - at ))
+  if [ "$age" -ge 86400 ]; then echo "$(( age / 86400 )) d"
+  elif [ "$age" -ge 3600 ]; then echo "$(( age / 3600 )) h"
+  elif [ "$age" -ge 60 ]; then echo "$(( age / 60 )) min"
+  fi
+}
+
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
 valid_target() {
   case $1 in ''|-*|*[!A-Za-z0-9:_.-]*) echo "not a herdr agent: $1" >&2; exit 64 ;; esac
@@ -2464,7 +2483,9 @@ valid_target() {
 row() { # rank status target seq status-text name where
   # One that needs you shows what it asks instead of its folder: you see the question in the bar.
   q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
-  jq -cn --arg st "$2" --arg t "$3" --arg s "$5" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
+  # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
+  a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
+  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
