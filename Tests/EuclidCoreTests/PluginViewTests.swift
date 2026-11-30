@@ -505,7 +505,7 @@ import Testing
         #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
         #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
         #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
-        #expect(list.items[2].subtitle == "working · /Users/me/code/api")
+        #expect(list.items[2].subtitle == "working · Fix login bug · /Users/me/code/api") // its task, then its folder
         #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
     }
 

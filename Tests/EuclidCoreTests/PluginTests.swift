@@ -225,7 +225,7 @@ import Testing
             let text = try String(contentsOf: folder.appendingPathComponent("plugin.toml"), encoding: .utf8)
             #expect(PluginLoader.parse(text, id: name, directory: folder.path, &issues) != nil)
             #expect(issues.isEmpty, "\(name): \(issues)")
-            for file in PluginGuide.examples[name]! where file.executable { // valid shell, at least
+            for file in PluginGuide.examples[name]! where file.executable || file.name.hasSuffix(".sh") { // valid shell (lib.sh too)
                 let check = Process()
                 check.executableURL = URL(fileURLWithPath: file.text.hasPrefix("#!/bin/bash") ? "/bin/bash" : "/bin/sh")
                 check.arguments = ["-n", folder.appendingPathComponent(file.name).path]

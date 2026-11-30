@@ -2408,8 +2408,13 @@ agents() {
        # the label herdr shows for the state when the agent reports one ("Waiting for approval"), else ours.
        ((.state_labels // {})[$st] // {"blocked": "needs you", "done": "done", "working": "working", "idle": "idle"}[$st]
         // "unknown" | str | if . == "" then "unknown" else . end),
-       (((.name // .display_agent // .agent // .title) | str) | if . == "" then $target else . end),
-       ((.foreground_cwd // .cwd // .terminal_title) | str)]]
+       (((.name // .display_agent // .agent // .title) | str) | if . == "" then $target else . end) as $name
+       # what it is working on (the summary or title an integration reports, else the title the agent gives its
+       # terminal, which Claude Code keeps as the task) ahead of its folder; never just its name again
+       | ([.tokens.summary?, .title, (.terminal_title_stripped // .terminal_title)] | map(str | gsub("^\\s+|\\s+$"; ""))
+          | map(select(. != "" and . != $name)) | first // "") as $task
+       | ((.foreground_cwd // .cwd) | str | sub("^" + env.HOME; "~")) as $dir
+       | $name, ([$task, $dir] | map(select(. != "")) | join(" · "))]]
     | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
 }
 
@@ -2460,7 +2465,7 @@ row() { # rank status target seq status-text name where
   # One that needs you shows what it asks instead of its folder: you see the question in the bar.
   q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
   jq -cn --arg st "$2" --arg t "$3" --arg s "$5" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
-    {title: $n, subtitle: ([$s, (if $q != "" then $q else ($w | sub("^" + env.HOME; "~")) end)] | map(select(. != "")) | join(" · ")),
+    {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
      actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
