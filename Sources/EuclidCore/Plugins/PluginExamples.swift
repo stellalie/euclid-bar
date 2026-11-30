@@ -2439,8 +2439,7 @@ row() { # rank status target name where
      icon: $i, run: ("./focus.sh " + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
      actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
-               {title: "Reply…", run: ("./reply.sh " + $t + " \"$1\""), icon: "arrowshape.turn.up.left",
-                arguments: [{type: "text", placeholder: "Your answer: 1, y, or a sentence"}]},
+               {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
                {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
@@ -2553,6 +2552,35 @@ text=${2:-}
 [ -n "$text" ] || { echo "type an answer first" >&2; exit 64; }
 herdr agent prompt "$1" "$text" >/dev/null
 echo '{"notice":"Sent"}'
+"""#
+
+    static let herdrAnswers = #"""
+#!/bin/sh
+# ./answers.sh <pane id>: what the agent is asking, as answers you pick with ↵. Reads its screen:
+# a numbered menu (Claude Code's "1. Yes / 2. Yes, and don't ask again") gives one row per choice,
+# a [y/n] prompt gives Yes and No; "Type a reply…" is always there for anything else.
+set -eu
+. ./lib.sh
+valid_target "${1:-}"
+t=$1
+screen=$(herdr agent read "$t" --source visible --lines 30 2>/dev/null) || screen=""
+echo "{\"view\":\"list\",\"title\":\"Answer $t\",\"placeholder\":\"Pick an answer…\"}"
+# The last menu on screen: numbering that starts again at 1 replaces the one before (scrollback).
+printf '%s\n' "$screen" | awk '
+  { line = $0; sub(/^[ \t│|>❯›»*•]+/, "", line) }
+  line ~ /^[1-9][.)] / { n = substr(line, 1, 1); if (n == 1) k = 0; k++; num[k] = n; text[k] = substr(line, 4) }
+  END { for (i = 1; i <= k; i++) printf "%s\t%s\n", num[i], text[i] }' |
+while IFS="$(printf '\t')" read -r n label; do
+  jq -cn --arg t "$t" --arg n "$n" --arg l "$label" \
+    '{title: ($l | gsub("^\\s+|\\s+$"; "")), subtitle: ("Sends " + $n), icon: $n, run: ("./reply.sh " + $t + " " + $n), id: ("answer:" + $n)}'
+done
+if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
+  echo "{\"title\":\"Yes\",\"subtitle\":\"Sends y\",\"icon\":\"checkmark\",\"run\":\"./reply.sh $t y\",\"id\":\"answer:y\"}"
+  echo "{\"title\":\"No\",\"subtitle\":\"Sends n\",\"icon\":\"xmark\",\"run\":\"./reply.sh $t n\",\"id\":\"answer:n\"}"
+fi
+jq -cn --arg t "$t" '{title: "Type a reply…", subtitle: "Anything else, sent as you type it", icon: "keyboard",
+  run: ("./reply.sh " + $t + " \"$1\""), id: "answer:type",
+  arguments: [{type: "text", placeholder: "Your answer"}]}'
 """#
 
     static let herdrExplain = #"""

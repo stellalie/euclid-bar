@@ -415,7 +415,16 @@ import Testing
               ;;
               "agent focus") ;;
               "agent explain") echo "matched approval prompt" ;;
-              "agent read") echo "Allow edit to src/app.ts? [y/n]  ($3 $4 $5 $6)" ;;
+              "agent read") if [ "$5" = visible ]; then cat <<'SCREEN'
+             1. Old menu, scrolled away
+             2. Also old
+            Do you want to make this edit to app.ts?
+            ❯ 1. Yes
+              2. Yes, and don't ask again this session
+              3. No, and tell Claude what to do differently
+            Allow it? [y/n]
+            SCREEN
+                else echo "Allow edit to src/app.ts? [y/n]  ($3 $4 $5 $6)"; fi ;;
             esac
             """#)
         func open(_ command: String) async throws -> PluginResult { PluginResult.parse(Data(try await hd.run(command, bin: bin).utf8)) }
@@ -428,15 +437,22 @@ import Testing
         #expect(rows[1].icon == "🔴")
         #expect(rows[1].subtitle == "needs you · /tmp/web")
         #expect(rows[1].run == "./focus.sh w1:p2")
-        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Reply…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
-        // Reply…: you type the answer; it reaches herdr as one argument, never run.
-        let reply = try #require(rows[1].actions?[1])
-        #expect(reply.arguments?.count == 1)
-        let sent = try await hd.activate(reply, arguments: ["1 $(touch /tmp/pwned) --help"], bin: bin)
+        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        // Answer…: the choices on the agent's screen, one row each, plus a typed reply.
+        let answers = try #require(try await open("./answers.sh w1:p2").view)
+        #expect(answers.items.map(\.title) == ["Yes", "Yes, and don't ask again this session", "No, and tell Claude what to do differently",
+                                               "Yes", "No", "Type a reply…"])
+        #expect(answers.items.map(\.subtitle) == ["Sends 1", "Sends 2", "Sends 3", "Sends y", "Sends n", "Anything else, sent as you type it"])
+        _ = try await hd.activate(answers.items[1], bin: bin)
+        // A typed reply reaches herdr as one argument, never run.
+        let typed = answers.items[5]
+        #expect(typed.arguments?.count == 1)
+        let sent = try await hd.activate(typed, arguments: ["1 $(touch /tmp/pwned) --help"], bin: bin)
         #expect(sent.effects.first?.notice == "Sent")
         let replyCalls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(replyCalls.contains("agent prompt w1:p2 2\n"))
         #expect(replyCalls.contains("agent prompt w1:p2 1 $(touch /tmp/pwned) --help\n"))
-        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.activate(reply, arguments: [""], bin: bin) }
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.activate(typed, arguments: [""], bin: bin) }
         #expect(rows.filter { $0.suggest == true }.map(\.title) == ["codex"]) // only who needs you, on the empty bar
 
         let list = try #require(try await open("./agents.sh").view)
