@@ -589,6 +589,55 @@ import Testing
         #expect(notified().count == 5)
     }
 
+    /// Answer All: every waiting agent's choices in one live list; the badge opens it when several wait.
+    @Test func herdrAnswerAll() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            echo "$*" >> "$d/calls"
+            case "$1 $2" in
+              "agent list") cat "$d/agents.json" ;;
+              "agent read") cat "$d/screen-$3" 2>/dev/null ;;
+            esac
+            """)
+        func agents(_ list: [(String, String, String)]) throws {
+            let rows = list.map { #"{"pane_id":"\#($0.0)","name":"\#($0.1)","agent_status":"\#($0.2)"}"# }
+            try #"{"result":{"agents":[\#(rows.joined(separator: ","))]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        try "Edit app.ts?\n❯ 1. Yes\n  2. No\n".write(to: bin.appendingPathComponent("screen-w1:p1"), atomically: true, encoding: .utf8)
+        try "Run the migration? [y/n]\n".write(to: bin.appendingPathComponent("screen-w1:p2"), atomically: true, encoding: .utf8)
+        func open(_ command: String) async throws -> PluginResult { PluginResult.parse(Data(try await hd.run(command, bin: bin).utf8)) }
+
+        try agents([("w1:p1", "claude", "blocked"), ("w1:p2", "codex", "blocked"), ("w1:p3", "pi", "working")])
+        let list = try #require(try await open("./agents.sh").view)
+        #expect(list.items.first?.title == "Answer All 2")
+        #expect(list.items.first?.run == "./answers.sh all")
+
+        let all = try #require(try await open("./answers.sh next").view) // several wait: all of them
+        #expect(all.title == "Answer All" && all.reload == "./answers.sh all" && all.refreshSeconds == 2)
+        #expect(all.items.map(\.title) == ["claude: Yes", "claude: No", "claude: Type a reply…",
+                                           "codex: Yes", "codex: No", "codex: Type a reply…"])
+        #expect(Set(all.items.compactMap(\.id)).count == 6) // ids differ per agent
+        _ = try await hd.activate(all.items[3], bin: bin)
+        _ = try await hd.activate(all.items[0], bin: bin)
+        _ = try await hd.activate(all.items[2], arguments: ["later; $(touch /tmp/pwned)"], bin: bin)
+        let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls.contains("agent prompt w1:p2 y\n"))
+        #expect(calls.contains("agent prompt w1:p1 1\n"))
+        #expect(calls.contains("agent prompt w1:p1 later; $(touch /tmp/pwned)\n"))
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
+
+        try agents([("w1:p2", "codex", "blocked")]) // one waits: its own answers
+        #expect(try await open("./answers.sh next").view?.title == "Answer w1:p2")
+        #expect(try await open("./agents.sh").view?.items.first?.title == "codex")
+        try agents([])
+        #expect(try await open("./answers.sh all").view?.items.map(\.title) == ["No agent needs you"])
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run

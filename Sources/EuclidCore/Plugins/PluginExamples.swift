@@ -2376,7 +2376,7 @@ refresh_minutes = 1
 run   = "./badge.sh"
 icon  = "person.2.wave.2"
 refresh_minutes = 1
-click = "./answers.sh next"  # answers the agent that needs you (or jumps to one that is done)
+click = "./answers.sh next"  # answers the agents that need you (or jumps to one that is done)
 
 [settings]
 app    = "Ghostty"  # the terminal running herdr, brought to the front on ↵ (empty = don't)
@@ -2478,6 +2478,10 @@ set -eu
 list=$(agents)
 echo '{"view":"list","title":"Herdr Agents","placeholder":"Filter agents…","reload":"./agents.sh","refresh_seconds":2}'
 [ -n "$list" ] || { echo '{"title":"No agents running","subtitle":"Start one in herdr, e.g. claude or codex in a pane","icon":"person.2.wave.2","id":"herdr:none"}'; exit 0; }
+waiting=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked"' | grep -c . || true)
+if [ "$waiting" -gt 1 ]; then
+  echo "{\"title\":\"Answer All $waiting\",\"subtitle\":\"Every agent that needs you, in one list\",\"icon\":\"checklist\",\"run\":\"./answers.sh all\",\"id\":\"herdr:answer-all\"}"
+fi
 printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target name where; do
   [ -n "$target" ] && row "$rank" "$st" "$target" "$name" "$where"
 done
@@ -2572,30 +2576,60 @@ echo '{"notice":"Sent"}'
 # ./answers.sh <pane id>: what the agent is asking, as answers you pick with ↵. Reads its screen:
 # a numbered menu (Claude Code's "1. Yes / 2. Yes, and don't ask again") gives one row per choice,
 # a [y/n] prompt gives Yes and No; "Type a reply…" is always there for anything else.
-# ./answers.sh next: the first agent that needs you (none: jumps to one that is done, like focus.sh next).
+# ./answers.sh all: the choices of every agent that needs you, in one live list (answer three in a row).
+# ./answers.sh next: all of them when several need you, else the one (none: jumps to one that is done).
 set -eu
 . ./lib.sh
+
+# choices <pane id> [name]: one row per answer on its screen; with a name, rows say whose answer it is.
+choices() {
+  screen=$(herdr agent read "$1" --source visible --lines 30 2>/dev/null) || screen=""
+  # The last menu on screen: numbering that starts again at 1 replaces the one before (scrollback).
+  printf '%s\n' "$screen" | awk '
+    { line = $0; sub(/^[ \t│|>❯›»*•]+/, "", line) }
+    line ~ /^[1-9][.)] / { n = substr(line, 1, 1); if (n == 1) k = 0; k++; num[k] = n; text[k] = substr(line, 4) }
+    END { for (i = 1; i <= k; i++) printf "%s\t%s\n", num[i], text[i] }' > "$tmp"
+  if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
+    printf 'y\tYes\nn\tNo\n' >> "$tmp"
+  fi
+  while IFS="$tab" read -r n label; do
+    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" '
+      ($l | gsub("^\\s+|\\s+$"; "")) as $l
+      | {title: (if $who == "" then $l else $who + ": " + $l end), subtitle: ("Sends " + $n),
+         icon: ({"y": "checkmark", "n": "xmark"}[$n] // ($n + ".circle")), run: ("./reply.sh " + $t + " " + $n),
+         id: ("answer:" + (if $who == "" then "" else $t + ":" end) + $n)}'
+  done < "$tmp"
+}
+
+tab=$(printf '\t')
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
 t=${1:-}
-if [ "$t" = next ]; then
-  t=$(agents | awk -F '\t' '$2 == "blocked" { print $3; exit }')
-  [ -n "$t" ] || exec ./focus.sh next
+if [ "$t" = next ] || [ "$t" = all ]; then
+  waiting=$(agents | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 }')
+  if [ "$t" = next ]; then
+    case $(printf '%s' "$waiting" | grep -c .) in
+      0) exec ./focus.sh next ;;
+      1) t=$(printf '%s\n' "$waiting" | cut -f 1) ;;
+      *) t=all ;;
+    esac
+  fi
+fi
+if [ "$t" = all ]; then
+  echo '{"view":"list","title":"Answer All","placeholder":"Pick an answer…","reload":"./answers.sh all","refresh_seconds":2}'
+  [ -n "$waiting" ] || { echo '{"title":"No agent needs you","subtitle":"All answered","icon":"checkmark.circle","id":"answer:none"}'; exit 0; }
+  printf '%s\n' "$waiting" | while IFS="$tab" read -r target name; do
+    case $target in ''|-*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    choices "$target" "$name"
+    jq -cn --arg t "$target" --arg who "$name" '{title: ($who + ": Type a reply…"), subtitle: "Anything else, sent as you type it",
+      icon: "keyboard", run: ("./reply.sh " + $t + " \"$1\""), id: ("answer:" + $t + ":type"),
+      arguments: [{type: "text", placeholder: "Your answer"}]}'
+  done
+  exit 0
 fi
 valid_target "$t"
-screen=$(herdr agent read "$t" --source visible --lines 30 2>/dev/null) || screen=""
 echo "{\"view\":\"list\",\"title\":\"Answer $t\",\"placeholder\":\"Pick an answer…\"}"
-# The last menu on screen: numbering that starts again at 1 replaces the one before (scrollback).
-printf '%s\n' "$screen" | awk '
-  { line = $0; sub(/^[ \t│|>❯›»*•]+/, "", line) }
-  line ~ /^[1-9][.)] / { n = substr(line, 1, 1); if (n == 1) k = 0; k++; num[k] = n; text[k] = substr(line, 4) }
-  END { for (i = 1; i <= k; i++) printf "%s\t%s\n", num[i], text[i] }' |
-while IFS="$(printf '\t')" read -r n label; do
-  jq -cn --arg t "$t" --arg n "$n" --arg l "$label" \
-    '{title: ($l | gsub("^\\s+|\\s+$"; "")), subtitle: ("Sends " + $n), icon: ($n + ".circle"), run: ("./reply.sh " + $t + " " + $n), id: ("answer:" + $n)}'
-done
-if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
-  echo "{\"title\":\"Yes\",\"subtitle\":\"Sends y\",\"icon\":\"checkmark\",\"run\":\"./reply.sh $t y\",\"id\":\"answer:y\"}"
-  echo "{\"title\":\"No\",\"subtitle\":\"Sends n\",\"icon\":\"xmark\",\"run\":\"./reply.sh $t n\",\"id\":\"answer:n\"}"
-fi
+choices "$t"
 jq -cn --arg t "$t" '{title: "Jump to Pane", subtitle: "See it all in herdr", icon: "arrow.up.right.square",
   run: ("./focus.sh " + $t), id: "answer:focus"}'
 jq -cn --arg t "$t" '{title: "Type a reply…", subtitle: "Anything else, sent as you type it", icon: "keyboard",
