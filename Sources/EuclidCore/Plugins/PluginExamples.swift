@@ -2442,8 +2442,10 @@ valid_target() {
 
 # One agent as a JSON item, with ⌘K actions.
 row() { # rank status target name where
-  jq -cn --arg st "$2" --arg t "$3" --arg n "$4" --arg w "$5" --arg i "$(icon "$2")" --arg s "$(status_text "$2")" '
-    {title: $n, subtitle: ([$s, ($w | sub("^" + env.HOME; "~"))] | map(select(. != "")) | join(" · ")),
+  # One that needs you shows what it asks instead of its folder: you see the question in the bar.
+  q=""; [ "$2" != blocked ] || q=$(question "$3")
+  jq -cn --arg st "$2" --arg t "$3" --arg n "$4" --arg w "$5" --arg q "$q" --arg i "$(icon "$2")" --arg s "$(status_text "$2")" '
+    {title: $n, subtitle: ([$s, (if $q != "" then $q else ($w | sub("^" + env.HOME; "~")) end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
      actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},

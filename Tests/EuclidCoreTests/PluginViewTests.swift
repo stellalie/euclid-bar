@@ -435,7 +435,8 @@ import Testing
         #expect(rows.dropFirst().map(\.title) == ["codex", "pi", "claude", "w2:p2", "claude"]) // blocked, done, working, idle; an
                                                                                            // agent_session never stands in for the name
         #expect(rows[1].icon == "🔴")
-        #expect(rows[1].subtitle == "needs you · /tmp/web")
+        #expect(rows[1].subtitle == "needs you · Allow it? [y/n]") // what it asks, not its folder
+        #expect(rows[3].subtitle == "working · /tmp/api")
         #expect(rows[1].run == "./answers.sh w1:p2") // ↵ on one that needs you: its answers
         #expect(rows[2].run == "./focus.sh w2:p1")   // any other: its pane
         #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
