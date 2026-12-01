@@ -642,6 +642,38 @@ import Testing
         #expect(reads().filter { $0 == "w1:p1" }.count == 2)
     }
 
+    /// The agent that has waited on you longest comes first, and the badge click goes to it.
+    @Test func herdrOldestWaitFirst() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            echo "$*" >> "$d/calls"
+            [ "$1 $2" = "agent list" ] && cat <<'JSON'
+            {"result":{"agents":[
+              {"pane_id":"w1:p1","name":"new","agent_status":"blocked","state_change_seq":3},
+              {"pane_id":"w1:p2","name":"old","agent_status":"blocked","state_change_seq":8},
+              {"pane_id":"w1:p3","name":"busy","agent_status":"working","state_change_seq":2},
+              {"pane_id":"w1:p4","name":"unseen","agent_status":"blocked","state_change_seq":1}]}}
+            JSON
+            exit 0
+            """)
+        let since = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        defer { try? FileManager.default.removeItem(atPath: since) }
+        let now = Int(Date().timeIntervalSince1970)
+        // "old" has waited 40 min, "new" 5; "unseen" isn't in the file yet; a stale seq for "new" doesn't count.
+        try "w1:p1\t2\t\(now - 9000)\nw1:p1\t3\t\(now - 300)\nw1:p2\t8\t\(now - 2400)\n"
+            .write(toFile: since, atomically: true, encoding: .utf8)
+        let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
+        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy"])
+        #expect(list.items[1].subtitle == "needs you (40 min)")
+        _ = try await hd.run("./focus.sh next", bin: bin)
+        let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls.contains("agent focus w1:p2\n")) // the oldest wait
+    }
+
     /// Answer All: every waiting agent's choices in one live list; the badge opens it when several wait.
     @Test func herdrAnswerAll() async throws {
         let hd = try install("herdr", settings: ["app": "", "notify": "false"])

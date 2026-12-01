@@ -2415,8 +2415,17 @@ agents() {
           | map(select(. != "" and . != $name)) | first // "") as $task
        | ((.foreground_cwd // .cwd) | str | sub("^" + env.HOME; "~")) as $dir
        | $name, ([$task, $dir] | map(select(. != "")) | join(" · "))]]
-    | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
+    | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv' |
+  # Within a status, the one in it longest first (when Euclid first saw it there; new ones last),
+  # so the agent that has waited longest on you is on top and is where the badge click goes.
+  awk -F '\t' -v OFS='\t' -v f="$(since_file)" '
+    BEGIN { while ((getline l < f) > 0) { split(l, a, "\t"); at[a[1] "\t" a[2]] = a[3] } }
+    { k = ($3 "\t" $4) in at ? at[$3 "\t" $4] : 9999999999; print k, $0 }' |
+    sort -s -t "$(printf '\t')" -k2,2n -k1,1n | cut -f 2-
 }
+
+# Where waited() keeps when each agent entered its state: target, seq, epoch seconds.
+since_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
 
 # "1 needs you · 2 working · 1 done" from agents' lines; empty when none is running.
 summary() {
@@ -2459,7 +2468,7 @@ asked() {
 # Counted from when Euclid first listed it in that state, so it can be up to a refresh late. <pane id> <seq>
 waited() {
   [ "${2:-0}" != 0 ] || return 0
-  since="${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
+  since=$(since_file)
   now=$(date +%s)
   at=$( [ -f "$since" ] && awk -F '\t' -v t="$1" -v s="$2" '$1 == t && $2 == s { print $3; exit }' "$since") || at=""
   if [ -z "$at" ]; then
