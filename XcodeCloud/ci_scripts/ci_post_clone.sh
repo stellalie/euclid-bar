@@ -36,10 +36,21 @@ for attempt in 1 2 3; do
   sleep 5
 done
 
-# A test reads an old helper script from git history (ConfigAndActionTests.ghosttyRunV1).
-if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
-  git fetch --quiet --unshallow
-fi
+# A network fetch that drops fails the whole build with git's exit 128 (as on 12e8be6), so fetches retry:
+# 3 tries, 10 s then 20 s apart. $1 = a check that is true once the fetch has happened, then git fetch's arguments.
+git_fetch() {
+  local done_check=$1; shift
+  for attempt in 1 2 3; do
+    eval "$done_check" && return 0
+    git fetch --quiet "$@" && return 0
+    (( attempt < 3 )) || return 1
+    echo "git fetch $* failed (attempt $attempt); retrying"
+    sleep $(( attempt * 10 ))
+  done
+}
+# Full history: the dev build number is `git rev-list --count HEAD`, and main's UI check diffs against HEAD^.
+# Re-checks shallowness each try: --unshallow on a complete clone is itself an error.
+git_fetch '[[ "$(git rev-parse --is-shallow-repository)" == false ]]' --unshallow
 
 echo "== Build"
 swift build
@@ -95,7 +106,7 @@ fi
 if (( ${+release} )); then
   [[ -n "${RELEASES_TOKEN:-}" ]] || { echo "== Release: skipped, no RELEASES_TOKEN"; [[ -z "${CI_TAG:-}" ]]; exit; }
   echo "== Release ${CI_TAG:-dev}"
-  git fetch --quiet --tags
+  git_fetch false --tags # the newest v* tag is the version base
   command -v gh >/dev/null || brew install --quiet gh
   signing="$(mktemp -d)"
   touch "$signing/env"
