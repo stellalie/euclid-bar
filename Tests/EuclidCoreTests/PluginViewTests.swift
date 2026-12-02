@@ -128,7 +128,7 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let plugin = Plugin(id: "t", name: "T", description: "", directory: dir.path)
-        let start = ContinuousClock.now
+        let done = dir.appendingPathComponent("done").path
         do {
             // 8 s, far past the 0.2 s wait: on a busy 3-core CI runner running every suite at once,
             // getting back to this test can take a few seconds on its own (a 3 s sleep was too close).
@@ -138,8 +138,8 @@ import Testing
         } catch let f as PluginRunner.Failure {
             #expect(f.stillRunning)
         }
-        #expect(ContinuousClock.now - start < .seconds(6)) // didn't wait the 8 s out
-        let done = dir.appendingPathComponent("done").path
+        // Didn't wait the 8 s out: the script hasn't finished. (A wall-clock bound flaked at 6.02 s on a busy runner.)
+        #expect(!FileManager.default.fileExists(atPath: done))
         for _ in 0..<75 where !FileManager.default.fileExists(atPath: done) { try await Task.sleep(for: .milliseconds(200)) }
         #expect(FileManager.default.fileExists(atPath: done)) // not killed
     }
