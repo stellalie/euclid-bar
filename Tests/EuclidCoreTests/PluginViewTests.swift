@@ -409,11 +409,22 @@ import Testing
               {"pane_id":"w1:p1","name":"claude","agent_status":"working","foreground_cwd":"/tmp/api"},
               {"pane_id":"w1:p2","name":"codex","agent_status":"blocked","foreground_cwd":"/tmp/web"},
               {"pane_id":"w2:p1","name":"pi","agent_status":"done","terminal_title":"pi: fix tests"},
-              {"pane_id":"w2:p2","agent_status":"idle"}]}}
+              {"pane_id":"w2:p2","agent_status":"idle"},
+              {"pane_id":"w3:p1","agent":"claude","agent_session":{"source":"claude","agent":"claude","kind":"id","value":"abc"},"agent_status":"idle"}]}}
             JSON
               ;;
               "agent focus") ;;
               "agent explain") echo "matched approval prompt" ;;
+              "agent read") if [ "$5" = visible ]; then cat <<'SCREEN'
+             1. Old menu, scrolled away
+             2. Also old
+            Do you want to make this edit to app.ts?
+            ❯ 1. Yes
+              2. Yes, and don't ask again this session
+              3. No, and tell Claude what to do differently
+            Allow it? [y/n]
+            SCREEN
+                else echo "Allow edit to src/app.ts? [y/n]  ($3 $4 $5 $6)"; fi ;;
             esac
             """#)
         func open(_ command: String) async throws -> PluginResult { PluginResult.parse(Data(try await hd.run(command, bin: bin).utf8)) }
@@ -421,17 +432,37 @@ import Testing
         let rows = PluginOutput.parse(Data(try await hd.run("./items.sh", bin: bin).utf8)).items
         #expect(rows.first?.title == "Herdr Agents")
         #expect(rows.first?.subtitle == "1 needs you · 1 working · 1 done")
-        #expect(rows.dropFirst().map(\.title) == ["codex", "pi", "claude", "w2:p2"]) // blocked, done, working, idle
+        #expect(rows.dropFirst().map(\.title) == ["codex", "pi", "claude", "w2:p2", "claude"]) // blocked, done, working, idle; an
+                                                                                           // agent_session never stands in for the name
         #expect(rows[1].icon == "🔴")
-        #expect(rows[1].subtitle == "needs you · /tmp/web")
-        #expect(rows[1].run == "./focus.sh w1:p2")
-        #expect(rows[1].actions?.map(\.title) == ["Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        #expect(rows[1].subtitle == "needs you · Allow it? [y/n]") // what it asks, not its folder
+        #expect(rows[3].subtitle == "working · /tmp/api")
+        #expect(rows[1].run == "./answers.sh w1:p2") // ↵ on one that needs you: its answers
+        #expect(rows[2].run == "./focus.sh w2:p1")   // any other: its pane
+        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        // Answer…: the choices on the agent's screen, one row each, plus a typed reply.
+        let answers = try #require(try await open("./answers.sh w1:p2").view)
+        #expect(answers.items.map(\.title) == ["Yes", "Yes, and don't ask again this session", "No, and tell Claude what to do differently",
+                                               "Yes", "No", "Jump to Pane", "Type a reply…"])
+        #expect(answers.items.map(\.subtitle) == ["Sends 1", "Sends 2", "Sends 3", "Sends y", "Sends n", "See it all in herdr", "Anything else, sent as you type it"])
+        _ = try await hd.activate(answers.items[1], bin: bin)
+        // The badge's click: the answers of the first agent that needs you.
+        #expect(try await open("./answers.sh next").view?.title == "Answer w1:p2")
+        // A typed reply reaches herdr as one argument, never run.
+        let typed = answers.items[6]
+        #expect(typed.arguments?.count == 1)
+        let sent = try await hd.activate(typed, arguments: ["1 $(touch /tmp/pwned) --help"], bin: bin)
+        #expect(sent.effects.first?.notice == "Sent")
+        let replyCalls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(replyCalls.contains("agent prompt w1:p2 2\n"))
+        #expect(replyCalls.contains("agent prompt w1:p2 1 $(touch /tmp/pwned) --help\n"))
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.activate(typed, arguments: [""], bin: bin) }
         #expect(rows.filter { $0.suggest == true }.map(\.title) == ["codex"]) // only who needs you, on the empty bar
 
         let list = try #require(try await open("./agents.sh").view)
         #expect(list.reload == "./agents.sh")
         #expect(list.refreshSeconds == 2)
-        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2"])
+        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1"])
 
         #expect(try await hd.run("./badge.sh", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)
                 == "1 needs you · 1 working · 1 done")
@@ -440,6 +471,10 @@ import Testing
         let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
         #expect(calls.contains("agent focus w1:p2\n"))
         #expect(calls.contains("agent focus w2:p1\n"))
+        let screen = try #require(try await open("./read.sh w1:p2").view)
+        #expect(screen.layout == .detail && screen.refreshSeconds == 2 && screen.reload == "./read.sh w1:p2")
+        #expect(screen.text == "Allow edit to src/app.ts? [y/n]  (w1:p2 --source recent --lines)")
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await hd.run("./read.sh '-x'", bin: bin) }
         let why = try #require(try await open("./explain.sh w1:p2").view)
         #expect(why.text == "matched approval prompt")
         // Ids go into commands, so only plain ids are accepted.
@@ -457,13 +492,34 @@ import Testing
         }
     }
 
+    /// herdr's real `agent list` output (shape from herdr's src/api/schema, AgentInfo and the
+    /// agent_list response, at e8d7d97): every field it sends, optional ones left out as it does.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
+    func herdrRealOutputShape() async throws {
+        let hd = try install("herdr", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let fixture = URL(fileURLWithPath: #filePath.components(separatedBy: "/Tests/")[0] + "/Tests/fixtures/herdr-agent-list.json")
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", "#!/bin/sh\n[ \"$1 $2\" = 'agent list' ] && cat '\(fixture.path)'\nexit 0\n")
+        let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
+        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
+        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
+        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
+        #expect(list.items[2].subtitle == "working · Fix login bug · /Users/me/code/api") // its task, then its folder
+        #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
+    }
+
     /// The herdr badge notifies once per agent that starts waiting on you, never on its first check.
     @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
     func herdrNotifiesWhenAnAgentNeedsYou() async throws {
         let hd = try install("herdr", settings: ["app": ""])
         defer { try? FileManager.default.removeItem(at: hd.dir) }
         let bin = hd.dir.appendingPathComponent("bin")
-        try script(bin, "herdr", "#!/bin/sh\ncat \"$(dirname \"$0\")/agents.json\"\n")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then cat "$d/screen-$3" 2>/dev/null; else cat "$d/agents.json"; fi
+            """)
         // A fake terminal-notifier, first on PATH: a real one (CI runners have it) never runs.
         try script(bin, "terminal-notifier", """
             #!/bin/sh
@@ -505,12 +561,166 @@ import Testing
                             "'\(bin.path)/herdr' agent focus 'w9:p1' && open -a 'Ghostty'"])
         #expect(notified() == ["codex needs you", "claude needs you", "pi needs you"])
 
+        // The banner says what it asks: the last question on its screen, not a menu choice, and never run.
+        try """
+            Earlier: should I run the tests? Done.
+            ╭──────────────────────────────────────╮
+            │ Do you want to make this edit to app.ts?  │
+            │ ❯ 1. Yes                               │
+            │   2. Yes, and don't ask again?         │
+            ╰──────────────────────────────────────╯
+            """.write(to: bin.appendingPathComponent("screen-w9:p2"), atomically: true, encoding: .utf8)
+        try String(repeating: "$(touch /tmp/pwned) é ", count: 20).appending("?")
+            .write(to: bin.appendingPathComponent("screen-w9:p3"), atomically: true, encoding: .utf8)
+        try agents([("w9:p2", "reviewer", "blocked"), ("w9:p3", "pi", "blocked")])
+        _ = try await clicky.run("./badge.sh", bin: bin)
+        let asked = notified().suffix(2)
+        #expect(asked.first == "reviewer needs you: Do you want to make this edit to app.ts?")
+        #expect(asked.last?.hasPrefix("pi needs you: $(touch /tmp/pwned) é") == true)
+        #expect(asked.last?.hasSuffix("…") == true)
+        #expect(asked.last.map { $0.count == "pi needs you: ".count + 100 } == true)
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
+
         let quiet = try install("herdr", settings: ["app": "", "notify": "false"])
         defer { try? FileManager.default.removeItem(at: quiet.dir) }
         _ = try await quiet.run("./badge.sh", bin: bin)
         try agents([("w1:p3", "pi", "blocked")])
         _ = try await quiet.run("./badge.sh", bin: bin)
-        #expect(notified().count == 3)
+        #expect(notified().count == 5)
+    }
+
+    /// herdr's own state label wins over ours; a waiting agent's screen is read once per state, not every refresh.
+    @Test func herdrUsesItsLabelsAndReadsEachQuestionOnce() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            case "$1 $2" in
+              "agent list") cat "$d/agents.json" ;;
+              "agent read") echo "$3" >> "$d/reads"; cat "$d/screen" ;;
+            esac
+            """)
+        func state(seq: Int, labels: String = "{}") throws {
+            try #"""
+                {"result":{"agents":[
+                  {"pane_id":"w1:p1","name":"claude","agent_status":"blocked","state_change_seq":\#(seq),
+                   "state_labels":\#(labels),"foreground_cwd":"/tmp/api"},
+                  {"pane_id":"w1:p2","name":"codex","agent_status":"working","state_labels":{"working":"Thinking hard"}},
+                  {"pane_id":"w1:p3","name":"old","agent_status":"blocked"}]}}
+                """#.write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func reads() -> [String] {
+            ((try? String(contentsOf: bin.appendingPathComponent("reads"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func rows() async throws -> [PluginItem] { try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view).items }
+        try "Edit app.ts?\n❯ 1. Yes\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+
+        try state(seq: 4, labels: #"{"blocked":"Waiting for approval"}"#)
+        var list = try await rows()
+        #expect(list.map(\.subtitle) == ["Answer All 2" == list.first?.title ? "Every agent that needs you, in one list" : nil,
+                                         "Waiting for approval · Edit app.ts?", "needs you · Edit app.ts?",
+                                         "Thinking hard"].compactMap { $0 })
+        _ = try await rows()
+        _ = try await rows()
+        // w1:p1 (seq 4) read once; w1:p3 reports no seq (an older herdr), so it's read every time.
+        #expect(reads().filter { $0 == "w1:p1" }.count == 1)
+        #expect(reads().filter { $0 == "w1:p3" }.count == 3)
+
+        // How long it has waited: from when Euclid first saw the state (here, 12 minutes ago).
+        let since = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        try "w1:p1\t4\t\(Int(Date().timeIntervalSince1970) - 12 * 60 - 5)\n".write(toFile: since, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: since) }
+        #expect(try await rows()[1].subtitle == "Waiting for approval (12 min) · Edit app.ts?")
+        #expect(try await rows()[2].subtitle == "needs you · Edit app.ts?") // no seq from herdr: no age
+
+        try "Run the migration?\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+        try state(seq: 6) // its state moved on: read again; no label from the agent: ours
+        list = try await rows()
+        #expect(list[1].subtitle == "needs you · Run the migration?")
+        #expect(reads().filter { $0 == "w1:p1" }.count == 2)
+    }
+
+    /// The agent that has waited on you longest comes first, and the badge click goes to it.
+    @Test func herdrOldestWaitFirst() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            echo "$*" >> "$d/calls"
+            [ "$1 $2" = "agent list" ] && cat <<'JSON'
+            {"result":{"agents":[
+              {"pane_id":"w1:p1","name":"new","agent_status":"blocked","state_change_seq":3},
+              {"pane_id":"w1:p2","name":"old","agent_status":"blocked","state_change_seq":8},
+              {"pane_id":"w1:p3","name":"busy","agent_status":"working","state_change_seq":2},
+              {"pane_id":"w1:p4","name":"unseen","agent_status":"blocked","state_change_seq":1}]}}
+            JSON
+            exit 0
+            """)
+        let since = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        defer { try? FileManager.default.removeItem(atPath: since) }
+        let now = Int(Date().timeIntervalSince1970)
+        // "old" has waited 40 min, "new" 5; "unseen" isn't in the file yet; a stale seq for "new" doesn't count.
+        try "w1:p1\t2\t\(now - 9000)\nw1:p1\t3\t\(now - 300)\nw1:p2\t8\t\(now - 2400)\n"
+            .write(toFile: since, atomically: true, encoding: .utf8)
+        let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
+        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy"])
+        #expect(list.items[1].subtitle == "needs you (40 min)")
+        _ = try await hd.run("./focus.sh next", bin: bin)
+        let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls.contains("agent focus w1:p2\n")) // the oldest wait
+    }
+
+    /// Answer All: every waiting agent's choices in one live list; the badge opens it when several wait.
+    @Test func herdrAnswerAll() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            echo "$*" >> "$d/calls"
+            case "$1 $2" in
+              "agent list") cat "$d/agents.json" ;;
+              "agent read") cat "$d/screen-$3" 2>/dev/null ;;
+            esac
+            """)
+        func agents(_ list: [(String, String, String)]) throws {
+            let rows = list.map { #"{"pane_id":"\#($0.0)","name":"\#($0.1)","agent_status":"\#($0.2)"}"# }
+            try #"{"result":{"agents":[\#(rows.joined(separator: ","))]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        try "Edit app.ts?\n❯ 1. Yes\n  2. No\n".write(to: bin.appendingPathComponent("screen-w1:p1"), atomically: true, encoding: .utf8)
+        try "Run the migration? [y/n]\n".write(to: bin.appendingPathComponent("screen-w1:p2"), atomically: true, encoding: .utf8)
+        func open(_ command: String) async throws -> PluginResult { PluginResult.parse(Data(try await hd.run(command, bin: bin).utf8)) }
+
+        try agents([("w1:p1", "claude", "blocked"), ("w1:p2", "codex", "blocked"), ("w1:p3", "pi", "working")])
+        let list = try #require(try await open("./agents.sh").view)
+        #expect(list.items.first?.title == "Answer All 2")
+        #expect(list.items.first?.run == "./answers.sh all")
+
+        let all = try #require(try await open("./answers.sh next").view) // several wait: all of them
+        #expect(all.title == "Answer All" && all.reload == "./answers.sh all" && all.refreshSeconds == 2)
+        #expect(all.items.map(\.title) == ["claude: Yes", "claude: No", "claude: Type a reply…",
+                                           "codex: Yes", "codex: No", "codex: Type a reply…"])
+        #expect(Set(all.items.compactMap(\.id)).count == 6) // ids differ per agent
+        _ = try await hd.activate(all.items[3], bin: bin)
+        _ = try await hd.activate(all.items[0], bin: bin)
+        _ = try await hd.activate(all.items[2], arguments: ["later; $(touch /tmp/pwned)"], bin: bin)
+        let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls.contains("agent prompt w1:p2 y\n"))
+        #expect(calls.contains("agent prompt w1:p1 1\n"))
+        #expect(calls.contains("agent prompt w1:p1 later; $(touch /tmp/pwned)\n"))
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
+
+        try agents([("w1:p2", "codex", "blocked")]) // one waits: its own answers
+        #expect(try await open("./answers.sh next").view?.title == "Answer w1:p2")
+        #expect(try await open("./agents.sh").view?.items.first?.title == "codex")
+        try agents([])
+        #expect(try await open("./answers.sh all").view?.items.map(\.title) == ["No agent needs you"])
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
@@ -607,12 +817,16 @@ import Testing
             {"type":"last-prompt","lastPrompt":"why is   CI red"}
             """.write(to: project.appendingPathComponent("\(newer).jsonl"), atomically: true, encoding: .utf8)
         try "not a session".write(to: project.appendingPathComponent("notes.jsonl"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], // newest file, not a session
+                                              ofItemAtPath: project.appendingPathComponent("notes.jsonl").path)
 
         let env = ["CLAUDE_CONFIG_DIR": home.path]
         let rows = PluginOutput.parse(Data(try await cs.run("./items.sh", env: env).utf8)).items
         #expect(rows.map(\.title) == ["why is CI red", "Fix login on Safari"]) // newest first; no title → last prompt
         #expect(rows.map(\.id) == ["claude:\(newer)", "claude:\(older)"])
-        #expect(rows[0].subtitle == "/no/such/folder · just now")            // HEAD isn't a branch
+        #expect(rows[0].subtitle == "/no/such/folder · active now")          // HEAD isn't a branch
+        #expect(rows.map(\.icon) == ["⚡", "sparkles"])                        // written to just now
+        #expect(rows.map(\.suggest) == [true, false])                         // only the newest, on the empty bar
         #expect(rows[1].subtitle?.hasSuffix(" · main · 2 h ago") == true)
         #expect(rows[1].run == "./resume.sh \(older)")
         #expect(rows[1].actions?.map(\.title) == ["Resume in Terminal", "Copy Session ID", "Open Folder"])
@@ -631,6 +845,65 @@ import Testing
         // Ids go into commands, so only UUID characters are accepted.
         await #expect(throws: PluginRunner.Failure.self) { _ = try await resume.run("./resume.sh 'a;b'", env: env) }
         await #expect(throws: PluginRunner.Failure.self) { _ = try await resume.run("./resume.sh 0000", env: env) }
+    }
+
+    /// An "active now" session already running in a herdr pane: ↵ jumps there instead of a second copy.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/jq")))
+    func activeSessionJumpsToItsHerdrPane() async throws {
+        let cs = try install("claude-sessions")
+        defer { try? FileManager.default.removeItem(at: cs.dir) }
+        let home = cs.dir.appendingPathComponent("claude")
+        let project = home.appendingPathComponent("projects/-code-api")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let id = "33333333-aaaa-bbbb-cccc-000000000003"
+        let session = project.appendingPathComponent("\(id).jsonl")
+        try #"{"type":"user","cwd":"\#(cs.dir.path)"}"#.write(to: session, atomically: true, encoding: .utf8)
+        let bin = cs.dir.appendingPathComponent("bin")
+        try script(bin, "claude", "#!/bin/sh\nexit 0\n")
+        try script(bin, "herdr-run", "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/herdr-run.calls\"\n")
+        func herdr(_ agents: String) throws {
+            try script(bin, "herdr", """
+                #!/bin/sh
+                echo "$*" >> "$(dirname "$0")/herdr.calls"
+                case "$1 $2" in
+                  "agent list") echo '{"result":{"agents":[\(agents)]}}' ;;
+                  *) exit 0 ;;
+                esac
+                """)
+        }
+        func calls(_ name: String) -> String {
+            (try? String(contentsOf: bin.appendingPathComponent(name), encoding: .utf8)) ?? ""
+        }
+        let env = ["CLAUDE_CONFIG_DIR": home.path]
+        let here = #"{"pane_id":"w1:p3","name":"claude","foreground_cwd":"\#(cs.dir.path)"}"#
+
+        // Running in herdr, in its folder: focus that pane, no new tab.
+        try herdr(here + #",{"pane_id":"w1:p4","name":"claude","foreground_cwd":"/elsewhere"}"#)
+        let jumped = PluginResult.parse(Data(try await cs.run("./resume.sh \(id)", env: env, bin: bin).utf8))
+        #expect(jumped.effects.first?.notice == "Already open in herdr: jumped to it")
+        #expect(calls("herdr.calls").contains("agent focus w1:p3"))
+        #expect(calls("herdr-run.calls").isEmpty)
+
+        // Two claude agents in that folder: can't tell which, so resume as before.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(here + #",{"pane_id":"w2:p1","name":"claude","foreground_cwd":"\#(cs.dir.path)"}"#)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(!calls("herdr.calls").contains("agent focus"))
+        #expect(calls("herdr-run.calls").hasPrefix("tab sh -c"))
+
+        // herdr knows the session itself (agent_session): exact, so even an old session jumps, in any folder.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(#"{"pane_id":"w9:p9","agent":"claude","foreground_cwd":"/elsewhere","agent_session":{"source":"claude","agent":"claude","kind":"id","value":"\#(id)"}}"#)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-86400)], ofItemAtPath: session.path)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(calls("herdr.calls").contains("agent focus w9:p9"))
+
+        // Not written to lately: resume, even with a matching pane.
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("herdr.calls"))
+        try herdr(here)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: session.path)
+        _ = try await cs.run("./resume.sh \(id)", env: env, bin: bin)
+        #expect(!calls("herdr.calls").contains("agent focus"))
     }
 
     /// The `github` example against a fake `gh` that answers with canned JSON through the real `jq`.

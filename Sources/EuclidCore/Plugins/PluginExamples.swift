@@ -2366,7 +2366,7 @@ fi
 
     static let herdrManifest = #"""
 name = "Herdr"
-description = "Your herdr coding agents, live: the ones waiting on you come first, ↵ jumps to the agent's pane. Needs herdr (brew install herdr) and jq."
+description = "Your herdr coding agents, live: the ones waiting on you come first. ↵ answers one that needs you (its own choices, one key each) or jumps to its pane. Needs herdr (brew install herdr) and jq."
 
 [source]
 run = "./items.sh"
@@ -2376,7 +2376,7 @@ refresh_minutes = 1
 run   = "./badge.sh"
 icon  = "person.2.wave.2"
 refresh_minutes = 1
-click = "./focus.sh next"  # jumps to the agent that needs you
+click = "./answers.sh next"  # answers the agents that need you (or jumps to one that is done)
 
 [settings]
 app    = "Ghostty"  # the terminal running herdr, brought to the front on ↵ (empty = don't)
@@ -2387,7 +2387,9 @@ notify = "true"     # a notification when an agent starts waiting on you ("false
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
     /// rank, status, target (pane id), name, where (cwd or terminal title), all tab-separated.
     static let herdrLib = #"""
-# Sourced by the herdr scripts. Reads `herdr agent list` (JSON) through jq.
+# Sourced by the herdr scripts. Reads `herdr agent list` (JSON) through jq. Field names checked against
+# herdr's API schema (src/api/schema, Nov 2026): result.agents[] with pane_id, agent_status, name, agent,
+# display_agent, cwd, foreground_cwd and agent_session {agent, kind, value}.
 command -v herdr >/dev/null 2>&1 || { echo "needs herdr: brew install herdr" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "needs jq: brew install jq" >&2; exit 1; }
 
@@ -2402,11 +2404,28 @@ agents() {
     | ($st | if . == "" then "unknown" else . end) as $st
     | ((.pane_id // .pane.pane_id // .target // .id) | str) as $target
     | select($target != "")
-    | [($st | rank), $st, $target,
-       (((.name // .agent_name // .agent_session // .agent // .label) | str) | if . == "" then $target else . end),
-       ((.foreground_cwd // .cwd // .terminal_title) | str)]]
-    | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv'
+    | [($st | rank), $st, $target, (.state_change_seq // 0),
+       # the label herdr shows for the state when the agent reports one ("Waiting for approval"), else ours.
+       ((.state_labels // {})[$st] // {"blocked": "needs you", "done": "done", "working": "working", "idle": "idle"}[$st]
+        // "unknown" | str | if . == "" then "unknown" else . end),
+       (((.name // .display_agent // .agent // .title) | str) | if . == "" then $target else . end) as $name
+       # what it is working on (the summary or title an integration reports, else the title the agent gives its
+       # terminal, which Claude Code keeps as the task) ahead of its folder; never just its name again
+       | ([.tokens.summary?, .title, (.terminal_title_stripped // .terminal_title)] | map(str | gsub("^\\s+|\\s+$"; ""))
+          | map(select(. != "" and . != $name)) | first // "") as $task
+       | ((.foreground_cwd // .cwd) | str | sub("^" + env.HOME; "~")) as $dir
+       | $name, ([$task, $dir] | map(select(. != "")) | join(" · "))]]
+    | sort_by(.[0])[] | map(tostring | gsub("[\t\n]"; " ")) | @tsv' |
+  # Within a status, the one in it longest first (when Euclid first saw it there; new ones last),
+  # so the agent that has waited longest on you is on top and is where the badge click goes.
+  awk -F '\t' -v OFS='\t' -v f="$(since_file)" '
+    BEGIN { while ((getline l < f) > 0) { split(l, a, "\t"); at[a[1] "\t" a[2]] = a[3] } }
+    { k = ($3 "\t" $4) in at ? at[$3 "\t" $4] : 9999999999; print k, $0 }' |
+    sort -s -t "$(printf '\t')" -k2,2n -k1,1n | cut -f 2-
 }
+
+# Where waited() keeps when each agent entered its state: target, seq, epoch seconds.
+since_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
 
 # "1 needs you · 2 working · 1 done" from agents' lines; empty when none is running.
 summary() {
@@ -2421,8 +2440,47 @@ icon() {
   case $1 in blocked) echo "🔴" ;; done) echo "🟢" ;; working) echo "🟡" ;; idle) echo "⚪️" ;; *) echo "❔" ;; esac
 }
 
-status_text() {
-  case $1 in blocked) echo "needs you" ;; done) echo "done" ;; working) echo "working" ;; idle) echo "idle" ;; *) echo "unknown" ;; esac
+# What a waiting agent asks: the last line on its screen with a "?" that isn't a menu choice
+# ("Do you want to make this edit to app.ts?"), at most 100 characters; empty if none.
+question() {
+  herdr agent read "$1" --source visible --lines 30 2>/dev/null |
+    awk '{ sub(/^[ \t│|>❯›»*•]+/, ""); sub(/[ \t│|]+$/, "") } /\?/ && !/^[1-9][.)] / { q = $0 } END { print q }' |
+    jq -Rr 'if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
+}
+
+# question, read once per state: the answer is kept until herdr's state_change_seq for the agent moves on,
+# so the live list (every 2 s) doesn't read every waiting agent's screen again. <pane id> <seq>
+asked() {
+  cache="${TMPDIR:-/tmp}/euclid-herdr-asked-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
+  if [ "${2:-0}" != 0 ] && [ -f "$cache" ]; then
+    hit=$(awk -F '\t' -v t="$1" -v s="$2" '$1 == t && $2 == s { print $3; f = 1; exit } END { exit !f }' "$cache") &&
+      { printf '%s\n' "$hit"; return; }
+  fi
+  q=$(question "$1")
+  if [ "${2:-0}" != 0 ]; then
+    { [ -f "$cache" ] && awk -F '\t' -v t="$1" '$1 != t' "$cache"; printf '%s\t%s\t%s\n' "$1" "$2" "$q"; } > "$cache.$$" &&
+      mv -f "$cache.$$" "$cache"
+  fi
+  printf '%s\n' "$q"
+}
+
+# How long it has been in its state: "12 min", "2 h"; empty under a minute or without herdr's seq.
+# Counted from when Euclid first listed it in that state, so it can be up to a refresh late. <pane id> <seq>
+waited() {
+  [ "${2:-0}" != 0 ] || return 0
+  since=$(since_file)
+  now=$(date +%s)
+  at=$( [ -f "$since" ] && awk -F '\t' -v t="$1" -v s="$2" '$1 == t && $2 == s { print $3; exit }' "$since") || at=""
+  if [ -z "$at" ]; then
+    at=$now
+    { [ -f "$since" ] && awk -F '\t' -v t="$1" '$1 != t' "$since"; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$since.$$" &&
+      mv -f "$since.$$" "$since"
+  fi
+  age=$(( now - at ))
+  if [ "$age" -ge 86400 ]; then echo "$(( age / 86400 )) d"
+  elif [ "$age" -ge 3600 ]; then echo "$(( age / 3600 )) h"
+  elif [ "$age" -ge 60 ]; then echo "$(( age / 60 )) min"
+  fi
 }
 
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
@@ -2431,12 +2489,18 @@ valid_target() {
 }
 
 # One agent as a JSON item, with ⌘K actions.
-row() { # rank status target name where
-  jq -cn --arg st "$2" --arg t "$3" --arg n "$4" --arg w "$5" --arg i "$(icon "$2")" --arg s "$(status_text "$2")" '
-    {title: $n, subtitle: ([$s, ($w | sub("^" + env.HOME; "~"))] | map(select(. != "")) | join(" · ")),
-     icon: $i, run: ("./focus.sh " + $t), id: ("herdr:" + $t), label: "Herdr",
+row() { # rank status target seq status-text name where
+  # One that needs you shows what it asks instead of its folder: you see the question in the bar.
+  q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
+  # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
+  a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
+  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
+    {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
+     icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
-     actions: [{title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
+     actions: [{title: "Read Its Screen", run: ("./read.sh " + $t), icon: "text.viewfinder"},
+               {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
+               {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
 }
@@ -2450,8 +2514,8 @@ set -eu
 list=$(agents)
 summary=$(printf '%s\n' "$list" | summary)
 echo "{\"title\":\"Herdr Agents\",\"subtitle\":\"${summary:-No agent needs you}\",\"run\":\"./agents.sh\",\"icon\":\"person.2.wave.2\",\"id\":\"herdr:agents\"}"
-printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target name where; do
-  [ -n "$target" ] && row "$rank" "$st" "$target" "$name" "$where"
+printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target seq stext name where; do
+  [ -n "$target" ] && row "$rank" "$st" "$target" "$seq" "$stext" "$name" "$where"
 done
 exit 0
 """#
@@ -2464,8 +2528,12 @@ set -eu
 list=$(agents)
 echo '{"view":"list","title":"Herdr Agents","placeholder":"Filter agents…","reload":"./agents.sh","refresh_seconds":2}'
 [ -n "$list" ] || { echo '{"title":"No agents running","subtitle":"Start one in herdr, e.g. claude or codex in a pane","icon":"person.2.wave.2","id":"herdr:none"}'; exit 0; }
-printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target name where; do
-  [ -n "$target" ] && row "$rank" "$st" "$target" "$name" "$where"
+waiting=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked"' | grep -c . || true)
+if [ "$waiting" -gt 1 ]; then
+  echo "{\"title\":\"Answer All $waiting\",\"subtitle\":\"Every agent that needs you, in one list\",\"icon\":\"checklist\",\"run\":\"./answers.sh all\",\"id\":\"herdr:answer-all\"}"
+fi
+printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target seq stext name where; do
+  [ -n "$target" ] && row "$rank" "$st" "$target" "$seq" "$stext" "$name" "$where"
 done
 exit 0
 """#
@@ -2480,7 +2548,7 @@ list=$(agents 2>/dev/null) || exit 0
 printf '%s\n' "$list" | summary
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
-blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 }')
+blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $6 }')
 # Kept outside the plugin folder, so writing it never looks like an edit to Euclid.
 # terminal-notifier (brew install terminal-notifier) makes a click jump to the agent; else osascript.
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
@@ -2491,14 +2559,17 @@ if [ -f "$seen" ]; then
   printf '%s\n' "$blocked" | while IFS="$tab" read -r target name; do
     [ -n "$target" ] && ! grep -qxF "$target" "$seen" || continue
     case $target in -*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    # Its question in the banner, so you can tell an approval from a crash without switching.
+    asks=$(question "$target")
+    message="$name needs you${asks:+: $asks}"
     if [ -n "$notifier" ]; then
       # A click jumps to the agent. The target is a plain id (checked above); the app is quoted.
       jump="'$herdr' agent focus '$target'"
       case $app in *"'"*) ;; ?*) jump="$jump && open -a '$app'" ;; esac
-      "$notifier" -title Herdr -message "$name needs you" -group "herdr-$target" -execute "$jump" >/dev/null 2>&1 || true
+      "$notifier" -title Herdr -message "$message" -group "herdr-$target" -execute "$jump" >/dev/null 2>&1 || true
     else
       # The name is an argument, never part of the script text.
-      osascript - "Herdr" "$name needs you" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+      osascript - "Herdr" "$message" >/dev/null 2>&1 <<'APPLESCRIPT' || true
 on run argv
   display notification (item 2 of argv) with title (item 1 of argv)
 end run
@@ -2524,6 +2595,96 @@ valid_target "$target"
 herdr agent focus "$target" >/dev/null
 app=${EUCLID_SETTING_APP-Ghostty}
 [ -z "$app" ] || open -a "$app" 2>/dev/null || true
+"""#
+
+    static let herdrRead = #"""
+#!/bin/sh
+# ./read.sh <pane id>: the agent's last 40 lines, live (reloads every 2 s), so you can see what a
+# blocked agent is asking without leaving the bar. ↵ copies it; esc goes back to the agents.
+set -eu
+. ./lib.sh
+valid_target "${1:-}"
+echo "{\"view\":\"detail\",\"title\":\"What $1 says · newest at the bottom\",\"code\":true,\"reload\":\"./read.sh $1\",\"refresh_seconds\":2}"
+herdr agent read "$1" --source recent --lines 40 2>&1
+"""#
+
+    static let herdrReply = #"""
+#!/bin/sh
+# ./reply.sh <pane id> <text>: answer an agent from the bar (`herdr agent prompt`: the text, then Enter).
+# Approval prompts differ by agent (Claude's numbered menu, codex's y/n), so you type the answer.
+set -eu
+. ./lib.sh
+valid_target "${1:-}"
+text=${2:-}
+[ -n "$text" ] || { echo "type an answer first" >&2; exit 64; }
+herdr agent prompt "$1" "$text" >/dev/null
+echo '{"notice":"Sent"}'
+"""#
+
+    static let herdrAnswers = #"""
+#!/bin/sh
+# ./answers.sh <pane id>: what the agent is asking, as answers you pick with ↵. Reads its screen:
+# a numbered menu (Claude Code's "1. Yes / 2. Yes, and don't ask again") gives one row per choice,
+# a [y/n] prompt gives Yes and No; "Type a reply…" is always there for anything else.
+# ./answers.sh all: the choices of every agent that needs you, in one live list (answer three in a row).
+# ./answers.sh next: all of them when several need you, else the one (none: jumps to one that is done).
+set -eu
+. ./lib.sh
+
+# choices <pane id> [name]: one row per answer on its screen; with a name, rows say whose answer it is.
+choices() {
+  screen=$(herdr agent read "$1" --source visible --lines 30 2>/dev/null) || screen=""
+  # The last menu on screen: numbering that starts again at 1 replaces the one before (scrollback).
+  printf '%s\n' "$screen" | awk '
+    { line = $0; sub(/^[ \t│|>❯›»*•]+/, "", line) }
+    line ~ /^[1-9][.)] / { n = substr(line, 1, 1); if (n == 1) k = 0; k++; num[k] = n; text[k] = substr(line, 4) }
+    END { for (i = 1; i <= k; i++) printf "%s\t%s\n", num[i], text[i] }' > "$tmp"
+  if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
+    printf 'y\tYes\nn\tNo\n' >> "$tmp"
+  fi
+  while IFS="$tab" read -r n label; do
+    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" '
+      ($l | gsub("^\\s+|\\s+$"; "")) as $l
+      | {title: (if $who == "" then $l else $who + ": " + $l end), subtitle: ("Sends " + $n),
+         icon: ({"y": "checkmark", "n": "xmark"}[$n] // ($n + ".circle")), run: ("./reply.sh " + $t + " " + $n),
+         id: ("answer:" + (if $who == "" then "" else $t + ":" end) + $n)}'
+  done < "$tmp"
+}
+
+tab=$(printf '\t')
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+t=${1:-}
+if [ "$t" = next ] || [ "$t" = all ]; then
+  waiting=$(agents | awk -F '\t' '$2 == "blocked" { print $3 "\t" $6 }')
+  if [ "$t" = next ]; then
+    case $(printf '%s' "$waiting" | grep -c .) in
+      0) exec ./focus.sh next ;;
+      1) t=$(printf '%s\n' "$waiting" | cut -f 1) ;;
+      *) t=all ;;
+    esac
+  fi
+fi
+if [ "$t" = all ]; then
+  echo '{"view":"list","title":"Answer All","placeholder":"Pick an answer…","reload":"./answers.sh all","refresh_seconds":2}'
+  [ -n "$waiting" ] || { echo '{"title":"No agent needs you","subtitle":"All answered","icon":"checkmark.circle","id":"answer:none"}'; exit 0; }
+  printf '%s\n' "$waiting" | while IFS="$tab" read -r target name; do
+    case $target in ''|-*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    choices "$target" "$name"
+    jq -cn --arg t "$target" --arg who "$name" '{title: ($who + ": Type a reply…"), subtitle: "Anything else, sent as you type it",
+      icon: "keyboard", run: ("./reply.sh " + $t + " \"$1\""), id: ("answer:" + $t + ":type"),
+      arguments: [{type: "text", placeholder: "Your answer"}]}'
+  done
+  exit 0
+fi
+valid_target "$t"
+echo "{\"view\":\"list\",\"title\":\"Answer $t\",\"placeholder\":\"Pick an answer…\"}"
+choices "$t"
+jq -cn --arg t "$t" '{title: "Jump to Pane", subtitle: "See it all in herdr", icon: "arrow.up.right.square",
+  run: ("./focus.sh " + $t), id: "answer:focus"}'
+jq -cn --arg t "$t" '{title: "Type a reply…", subtitle: "Anything else, sent as you type it", icon: "keyboard",
+  run: ("./reply.sh " + $t + " \"$1\""), id: "answer:type",
+  arguments: [{type: "text", placeholder: "Your answer"}]}'
 """#
 
     static let herdrExplain = #"""
@@ -2557,6 +2718,8 @@ terminal = ""        # empty = a herdr tab if herdr is running, else Ghostty if 
 #!/bin/sh
 # Recent sessions, newest first: one row each, titled by Claude Code's own session title
 # (else your last prompt). Reads only the lines it needs, so big transcripts stay fast.
+# One written to in the last 2 minutes is "active now" (probably open in a terminal already);
+# the newest, if touched in the last 12 hours, also shows on the empty bar.
 set -eu
 command -v jq >/dev/null 2>&1 || { echo "needs jq: brew install jq" >&2; exit 1; }
 dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects
@@ -2566,26 +2729,29 @@ case $limit in ''|*[!0-9]*) limit=40 ;; esac
 now=$(date +%s)
 mtime() { date -r "$1" +%s; }  # macOS and GNU alike
 # shellcheck disable=SC2012 # session file names are UUIDs
+n=0
 ls -t "$dir"/*/*.jsonl 2>/dev/null | head -n "$limit" | while IFS= read -r f; do
   id=$(basename "$f" .jsonl)
-  case $id in *[!0-9a-fA-F-]*) continue ;; esac
+  case $id in *[!0-9a-fA-F-]*) continue ;; esac  # not a session
+  n=$((n + 1))
   {
     grep -m 1 '"cwd":' "$f" || echo '{}'
     grep '"type":"ai-title"' "$f" | tail -n 1 || true
     grep '"type":"summary"' "$f" | tail -n 1 || true
     grep '"lastPrompt":' "$f" | tail -n 1 || true
-  } | jq -cs --arg id "$id" --argjson age "$(( now - $(mtime "$f") ))" '
+  } | jq -cs --arg id "$id" --argjson age "$(( now - $(mtime "$f") ))" --argjson newest "$([ "$n" = 1 ] && echo true || echo false)" '
     def clip: gsub("\\s+"; " ") | if length > 90 then .[:89] + "…" else . end;
     (map(.cwd // empty) | first // "") as $cwd
     | (map(.gitBranch // empty) | first // "") as $branch
     | ((map(.aiTitle // empty) | last) // (map(.summary // empty) | last) // (map(.lastPrompt // empty) | last)
        // ("Session " + $id[:8])) as $title
-    | (if $age < 60 then "just now" elif $age < 3600 then "\($age / 60 | floor) min ago"
+    | (if $age < 120 then "active now" elif $age < 3600 then "\($age / 60 | floor) min ago"
        elif $age < 86400 then "\($age / 3600 | floor) h ago" else "\($age / 86400 | floor) d ago" end) as $when
     | ($cwd | sub("^" + env.HOME; "~")) as $where
     | {title: ($title | clip),
        subtitle: ([$where, $branch, $when] | map(select(. != "" and . != "HEAD")) | join(" · ")),
-       icon: "sparkles", run: ("./resume.sh " + $id), id: ("claude:" + $id), label: "Claude",
+       icon: (if $age < 120 then "⚡" else "sparkles" end), run: ("./resume.sh " + $id), id: ("claude:" + $id), label: "Claude",
+       suggest: ($newest and $age < 43200),   # the latest session, from today: on the empty bar
        actions: ([{title: "Resume in Terminal", run: ("./resume.sh " + $id), icon: "terminal"},
                   {title: "Copy Session ID", copy: $id, icon: "doc.on.doc"}]
                  + (if $cwd != "" then [{title: "Open Folder", open: $cwd, icon: "folder"}] else [] end))}'
@@ -2594,7 +2760,8 @@ done
 
     static let claudeSessionsResume = #"""
 #!/bin/sh
-# ./resume.sh <session id>: `claude --resume <id>` in a new terminal, in the session's own folder.
+# ./resume.sh <session id>: `claude --resume <id>` in a new terminal, in the session's own folder;
+# or, when it's already running in a herdr pane, that pane.
 set -eu
 id=${1:-}
 case $id in ''|*[!0-9a-fA-F-]*) echo "usage: resume.sh <session id>" >&2; exit 64 ;; esac
@@ -2607,6 +2774,29 @@ cli=${EUCLID_SETTING_COMMAND:-claude}
 # herdr names the tab after the session (herdr-run reads this).
 HERDR_RUN_LABEL=$(grep '"type":"ai-title"' "$f" | tail -n 1 | jq -r '.aiTitle // empty' 2>/dev/null | cut -c1-40) || true
 export HERDR_RUN_LABEL=${HERDR_RUN_LABEL:-$cli}
+# Already open in herdr? Its agent_session names this session (exact), or, for a session written to in
+# the last 2 minutes, exactly one such agent works in its folder: jump to that pane, not a second copy.
+age=$(( $(date +%s) - $(date -r "$f" +%s) ))
+if command -v herdr >/dev/null 2>&1 && list=$(herdr agent list 2>/dev/null); then
+  panes=$(printf '%s' "$list" | jq -r --arg id "$id" --arg cwd "$cwd" --arg cli "${cli%% *}" --argjson recent "$([ "$age" -lt 120 ] && echo true || echo false)" '
+    [(.result.agents // .agents // [])[] | select(.pane_id != null)] as $all
+    | ([$all[] | select((.agent_session.value // "") as $v | $v == $id or ($v | endswith("/" + $id + ".jsonl")))]) as $exact
+    | if ($exact | length) > 0 then $exact[0].pane_id
+      elif $recent then [$all[]
+          | select(((.foreground_cwd // .cwd // "") | tostring) == $cwd)
+          | select(((.agent // .display_agent // .name // "") | tostring | ascii_downcase) | contains($cli))
+          | .pane_id] | if length == 1 then .[0] else empty end
+      else empty end' 2>/dev/null) || panes=
+  if [ -n "$panes" ] && [ "$(printf '%s\n' "$panes" | wc -l)" -eq 1 ]; then
+    case $panes in -*|*[!A-Za-z0-9:_.-]*) ;; *)
+      if herdr agent focus "$panes" >/dev/null 2>&1; then
+        open -a Ghostty >/dev/null 2>&1 || true
+        echo '{"notice":"Already open in herdr: jumped to it"}'
+        exit 0
+      fi ;;
+    esac
+  fi
+fi
 term=${EUCLID_SETTING_TERMINAL:-}
 if [ -z "$term" ] && command -v herdr-run >/dev/null 2>&1 && herdr workspace list >/dev/null 2>&1; then
   term="herdr-run tab"   # herdr is running: open it there, where the herdr plugin sees it
