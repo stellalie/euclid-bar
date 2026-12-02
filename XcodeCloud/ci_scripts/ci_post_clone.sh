@@ -37,8 +37,14 @@ for attempt in 1 2 3; do
 done
 
 # A test reads an old helper script from git history (ConfigAndActionTests.ghosttyRunV1).
+# Retried: main's build for #95 failed 3 min in with git exit 128, most likely a network blip on this fetch.
 if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
-  git fetch --quiet --unshallow
+  for attempt in 1 2 3; do
+    git fetch --quiet --unshallow && break
+    (( attempt < 3 )) || exit 1
+    echo "unshallow fetch failed (attempt $attempt); retrying"
+    sleep 10
+  done
 fi
 
 echo "== Build"
