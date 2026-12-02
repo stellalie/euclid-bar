@@ -723,6 +723,62 @@ import Testing
         #expect(try await open("./answers.sh all").view?.items.map(\.title) == ["No agent needs you"])
     }
 
+    /// nudge = "10": one more notification when an agent is still waiting after 10 minutes, once per wait.
+    @Test func herdrNudgesWhenAnAgentKeepsWaiting() async throws {
+        let hd = try install("herdr", settings: ["app": "", "nudge": "10"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then printf 'Edit app.ts?\\n  1. Yes\\n'; else cat "$d/agents.json"; fi
+            """)
+        try script(bin, "terminal-notifier", "#!/bin/sh\necho \"$4\" >> \"$(dirname \"$0\")/notified\"\n")
+        func waiting(seq: Int) throws {
+            try #"{"result":{"agents":[{"pane_id":"w1:p1","name":"claude","agent_status":"blocked","state_change_seq":\#(seq)}]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func notified() -> [String] {
+            ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func path(_ kind: String) async throws -> String {
+            try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-\#(kind)-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        }
+        let since = try await path("since"), nudged = try await path("nudged"), seen = try await path("notified")
+        defer { for f in [since, nudged, seen] { try? FileManager.default.removeItem(atPath: f) } }
+        func waitedSince(_ seq: Int, minutes: Int) throws {
+            try "w1:p1\t\(seq)\t\(Int(Date().timeIntervalSince1970) - minutes * 60 - 5)\n".write(toFile: since, atomically: true, encoding: .utf8)
+        }
+
+        try waiting(seq: 5)
+        _ = try await hd.run("./badge.sh", bin: bin)      // takes note
+        _ = try await hd.run("./badge.sh", bin: bin)      // starts its clock: nothing yet
+        #expect(notified().isEmpty)
+        try waitedSince(5, minutes: 11)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified() == ["claude still needs you (11 min): Edit app.ts?"])
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == 1)                     // once per wait
+
+        try waiting(seq: 7)                                // it moved on and waits anew
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == 1)                     // a fresh wait: its clock restarts
+        try waitedSince(7, minutes: 25)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().last == "claude still needs you (25 min): Edit app.ts?")
+
+        for setting in ["", "soon", "0"] {                 // off, and never a broken notification
+            let off = try install("herdr", settings: ["app": "", "nudge": setting])
+            defer { try? FileManager.default.removeItem(at: off.dir) }
+            let offSince = try await off.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: offSince) }
+            try "w1:p1\t7\t\(Int(Date().timeIntervalSince1970) - 25 * 60)\n".write(toFile: offSince, atomically: true, encoding: .utf8)
+            _ = try await off.run("./badge.sh", bin: bin)
+            _ = try await off.run("./badge.sh", bin: bin)  // 25 min waiting, but no nudge
+            #expect(notified().count == 2, "nudge = \(setting)")
+        }
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run
