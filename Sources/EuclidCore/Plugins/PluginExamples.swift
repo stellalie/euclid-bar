@@ -2444,9 +2444,11 @@ icon() {
 # What a waiting agent asks: the last line on its screen with a "?" that isn't a menu choice
 # ("Do you want to make this edit to app.ts?"), at most 100 characters; empty if none.
 question() {
-  herdr agent read "$1" --source visible --lines 30 2>/dev/null |
+  herdr agent read "$1" --source visible --lines 30 2>/dev/null | question_in
+}
+question_in() { # the same, from a screen on stdin
     awk '{ sub(/^[ \t│|>❯›»*•]+/, ""); sub(/[ \t│|]+$/, "") } /\?/ && !/^[1-9][.)] / { q = $0 } END { print q }' |
-    jq -Rr 'if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
+    jq -Rr 'gsub("\\t"; " ") | if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
 }
 
 # question, read once per state: the answer is kept until herdr's state_change_seq for the agent moves on,
@@ -2488,6 +2490,20 @@ waited() {
   elif [ "$age" -ge 3600 ]; then echo "$(( age / 3600 )) h"
   elif [ "$age" -ge 60 ]; then echo "$(( age / 60 )) min"
   fi
+}
+
+# The choice you sent last time an agent asked this exact question ("2"), so Answer… can mark it.
+answers_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-answers-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
+last_answer() { # <question>
+  [ -n "$1" ] && [ -f "$(answers_file)" ] || return 0
+  awk -F '\t' -v q="$1" '$1 == q { a = $2 } END { if (a != "") print a }' "$(answers_file)"
+}
+remember() { # <question> <answer>: only menu choices and y/n, the newest 200 questions
+  [ -n "$1" ] || return 0
+  case $2 in [1-9]|y|n) ;; *) return 0 ;; esac
+  f=$(answers_file)
+  { [ -f "$f" ] && awk -F '\t' -v q="$1" '$1 != q' "$f"; printf '%s\t%s\n' "$1" "$2"; } | tail -n 200 > "$f.$$" &&
+    mv -f "$f.$$" "$f"
 }
 
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
@@ -2640,7 +2656,9 @@ set -eu
 valid_target "${1:-}"
 text=${2:-}
 [ -n "$text" ] || { echo "type an answer first" >&2; exit 64; }
+asked=$(question "$1") # read before answering, while the question is still on screen
 herdr agent prompt "$1" "$text" >/dev/null
+remember "$asked" "$text"
 echo '{"notice":"Sent"}'
 """#
 
@@ -2665,10 +2683,13 @@ choices() {
   if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
     printf 'y\tYes\nn\tNo\n' >> "$tmp"
   fi
+  # Asked this before? Mark what you answered then.
+  last=$(last_answer "$(printf '%s\n' "$screen" | question_in)")
   while IFS="$tab" read -r n label; do
-    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" '
+    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" --arg last "$last" '
       ($l | gsub("^\\s+|\\s+$"; "")) as $l
-      | {title: (if $who == "" then $l else $who + ": " + $l end), subtitle: ("Sends " + $n),
+      | {title: (if $who == "" then $l else $who + ": " + $l end),
+         subtitle: ("Sends " + $n + (if $n == $last then " · your last answer" else "" end)),
          icon: ({"y": "checkmark", "n": "xmark"}[$n] // ($n + ".circle")), run: ("./reply.sh " + $t + " " + $n),
          id: ("answer:" + (if $who == "" then "" else $t + ":" end) + $n)}'
   done < "$tmp"

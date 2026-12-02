@@ -779,6 +779,49 @@ import Testing
         }
     }
 
+    /// Answer… marks the choice you sent last time the agent asked this same question.
+    @Test func herdrRemembersYourLastAnswer() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            case "$1 $2" in
+              "agent read") cat "$d/screen" ;;
+              "agent prompt") echo "$4" >> "$d/sent" ;;
+            esac
+            exit 0
+            """)
+        let answers = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-answers-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        defer { try? FileManager.default.removeItem(atPath: answers) }
+        func screen(_ question: String) throws {
+            try "│ \(question) │\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+        }
+        func subtitles() async throws -> [String?] {
+            try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items.prefix(3).map(\.subtitle)
+        }
+
+        try screen("Do you want to make this edit to app.ts?")
+        var rows = try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items
+        #expect(try await subtitles() == ["Sends 1", "Sends 2", "Sends 3"])      // never answered: no mark
+        _ = try await hd.activate(rows[1], bin: bin)                          // "2. Yes, and don't ask again"
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+
+        rows = try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items
+        let typed = try #require(rows.first { $0.title == "Type a reply…" })
+        _ = try await hd.activate(typed, arguments: ["use the other file"], bin: bin) // typed text isn't a choice: not kept
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+
+        try screen("Run the migration?")                                      // another question: nothing marked
+        #expect(try await subtitles() == ["Sends 1", "Sends 2", "Sends 3"])
+        _ = try await hd.activate(rows[0], bin: bin)                          // answers 1 to this one
+        #expect(try await subtitles() == ["Sends 1 · your last answer", "Sends 2", "Sends 3"])
+        try screen("Do you want to make this edit to app.ts?")                // the first keeps its own
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+        #expect(try String(contentsOf: bin.appendingPathComponent("sent"), encoding: .utf8) == "2\nuse the other file\n1\n")
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run
