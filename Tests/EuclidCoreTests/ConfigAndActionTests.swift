@@ -10,6 +10,35 @@ import Testing
         #expect(loaded.config.actions.map(\.name) == ["Search web", "Search GitHub"])
     }
 
+    /// The starter file's commented-out examples work when you uncomment them: every commented line
+    /// that is TOML (a key, a [table], or a line of a """ string) is uncommented at once; prose stays a comment.
+    @Test func defaultConfigExamplesWorkUncommented() throws {
+        var inString = false
+        let lines = DefaultConfig.text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            guard line.hasPrefix("# ") else { return String(line) }
+            let body = String(line.dropFirst(2))
+            let toml = inString
+                || body.range(of: #"^(\[|[A-Za-z0-9_"-]+\s*=\s)"#, options: .regularExpression) != nil
+                || body.range(of: #"^\s+#"#, options: .regularExpression) != nil   // a comment's continuation
+            if toml, body.components(separatedBy: "\"\"\"").count == 2 { inString.toggle() }
+            return toml ? body : String(line)
+        }
+        let text = lines.joined(separator: "\n")
+        #expect(text != DefaultConfig.text)
+        let loaded = try ConfigLoader.parse(text, fileExists: { _ in true }, readFile: { _ in "" })
+        #expect(loaded.issues.isEmpty, "\(loaded.issues)")
+        let c = loaded.config
+        #expect(c.editor == "Sublime Text")
+        #expect(c.environment["AWS_REGION"] == "us-east-1")
+        #expect(c.appearance.accent == "#7c5cff")
+        #expect(c.obsidianVault != nil)
+        #expect(c.actions.map(\.name) == ["Search web", "Search GitHub", "pi in Ghostty"])
+        #expect(c.snippets.first?.text == "Yesterday:\nToday:\nBlockers: none ({date})\n")
+        #expect(c.pluginPaths == ["~/work/team/euclid-plugins"])
+        #expect(c.pluginSettings["github"] == ["limit": "50"])
+        #expect(c.aliases.match("code") != nil)
+    }
+
     @Test func emptyFileGivesDefaults() throws {
         let loaded = try ConfigLoader.parse("")
         #expect(loaded.config == EuclidConfig())
