@@ -53,8 +53,8 @@ In `~/.config/euclid/config.toml`:
 ```toml
 [plugin.herdr]
 app    = "Ghostty"  # the terminal running herdr, brought to the front when you jump ("" = don't)
-notify = "true"     # a notification when an agent starts waiting on you, with its question
-nudge  = "10"       # one more notification if it's still waiting after 10 minutes ("" = never)
+notify = true       # a notification when an agent starts waiting on you, with its question
+nudge  = 10         # one more notification if it's still waiting after 10 minutes (leave it out = never)
 ```
 
 ## Agents you start from Euclid

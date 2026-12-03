@@ -841,6 +841,16 @@ import Testing
         #expect(readme.contains("](docs/herdr.md)"))
     }
 
+    /// The page's config example is real: Euclid loads it without a warning, and the scripts get what it says.
+    @Test func herdrHowToConfigExampleLoads() throws {
+        let root = #filePath.components(separatedBy: "/Tests/")[0]
+        let doc = try String(contentsOfFile: root + "/docs/herdr.md", encoding: .utf8)
+        let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
+        let loaded = try ConfigLoader.parse(toml)
+        #expect(loaded.issues.isEmpty, "\(loaded.issues)")
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10"])
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run
