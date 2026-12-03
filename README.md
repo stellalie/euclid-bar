@@ -360,9 +360,9 @@ run    = 'open "https://www.google.com/search?q=$EUCLID_QUERY_URL"'
 Unset, it's your macOS default text editor.
 
 ```toml
-editor = "Sublime Text"            # an app: by name, or a path like "/Applications/Zed.app"
-editor = "subl"                    # or a command on your PATH; the file is added at the end
-editor = 'code --new-window "$1"'  # or a command with $1 where the file goes
+editor = "Sublime Text"              # an app: by name, or a path like "/Applications/Zed.app"
+# editor = "subl"                    # or a command on your PATH; the file is added at the end
+# editor = 'code --new-window "$1"'  # or a command with $1 where the file goes
 ```
 
 Validate it from a terminal (great in dotfiles CI):
@@ -623,6 +623,9 @@ the plugins folder (it reads `AGENTS.md` there), e.g. "make ⌘G open the select
 Desktop". Euclid loads it on save; `--try-plugin <id>` checks it.
 
 ```toml
+# ~/.config/euclid/plugins/my-mod/plugin.toml
+name = "My mod"
+
 [[on]]                      # clipboard · open · choose · app
 event = "clipboard"
 run   = "./clean.sh"        # $1 = the copied text; print {"copy":"…"} to replace it
