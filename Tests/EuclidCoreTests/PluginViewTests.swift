@@ -822,6 +822,25 @@ import Testing
         #expect(try String(contentsOf: bin.appendingPathComponent("sent"), encoding: .utf8) == "2\nuse the other file\n1\n")
     }
 
+    /// docs/herdr.md stays true: it names every setting and every ⌘K action the plugin has.
+    @Test func herdrHowToCoversTheRealPlugin() throws {
+        let root = #filePath.components(separatedBy: "/Tests/")[0]
+        let doc = try String(contentsOfFile: root + "/docs/herdr.md", encoding: .utf8)
+        let files = try #require(PluginGuide.examples["herdr"])
+        let manifest = try #require(files.first { $0.name == "plugin.toml" }).text
+        let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
+            .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        #expect(settings == ["app", "notify", "nudge"])
+        for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
+        let lib = try #require(files.first { $0.name == "lib.sh" }).text
+        let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
+        #expect(actions.count == 5)
+        for title in actions { #expect(doc.contains("| \(title) |"), "docs/herdr.md doesn't list ⌘K \(title)") }
+        let readme = try String(contentsOfFile: root + "/README.md", encoding: .utf8)
+        #expect(readme.contains("](docs/herdr.md)"))
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run

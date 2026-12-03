@@ -76,7 +76,7 @@ with `euclid-bar --plugin add <name>`:
 | `volume` *(plugin)* | Volume Up, Down and Mute rows, `vol 40`, and Set Volume with a dropdown |
 | `kill-process` *(plugin)* | Your processes, busiest first, refreshing live; `↵` quits one, `↵` again force-quits; `kill chrome` finds one |
 | `docker` *(plugin)* | Your containers, live: logs (live too), a shell, open its port, start, stop, restart |
-| `herdr` *(plugin)* | Your [herdr](https://herdr.dev) coding agents, live: the one waiting on you longest first, with what it asks (`needs you (12 min) · Edit app.ts?`) or what it's working on. `↵` on one that needs you answers it: its own choices, one key each (`1. Yes`, `y`), your last answer marked, or type a reply; *Answer All* when several wait. The badge says `1 needs you · 2 working` (click: answer them); a notification says what it asks, and `nudge = "10"` sends one more after 10 minutes |
+| `herdr` *(plugin)* | Your [herdr](https://herdr.dev) coding agents, live: the one waiting on you longest first, with what it asks (`needs you (12 min) · Edit app.ts?`) or what it's working on. `↵` on one that needs you answers it: its own choices, one key each (`1. Yes`, `y`), your last answer marked, or type a reply; *Answer All* when several wait. The badge says `1 needs you · 2 working` (click: answer them); a notification says what it asks, and `nudge = "10"` sends one more after 10 minutes ([how-to](docs/herdr.md)) |
 | `claude-sessions` *(plugin)* | Your recent Claude Code sessions by title, folder and age; `↵` resumes one where you left it (its herdr pane if it's running there, else a new tab) |
 
 **Without opening the panel.** Type a snippet's keyword in any app and it turns into the snippet

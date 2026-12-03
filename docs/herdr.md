@@ -1,0 +1,64 @@
+# Your coding agents in the bar (herdr)
+
+Run Claude Code, codex or pi in [herdr](https://herdr.dev) panes, and answer them from Euclid
+without finding the right pane: the bar shows which agent needs you, what it's asking, and lets
+you answer with one key.
+
+## Set it up (2 minutes)
+
+1. `brew install herdr jq` (and `brew install terminal-notifier` to make notifications clickable).
+2. `euclid-bar --plugin add herdr`
+3. Start agents in herdr panes as usual. Open Euclid (⌥Space) and type `herdr`.
+
+## What you see
+
+Each agent is a row, the one that has waited on you longest first:
+
+| Row | Means |
+|---|---|
+| 🔴 `needs you (12 min) · Edit app.ts?` | Waiting on you for 12 minutes; the question it's asking |
+| 🟢 `done (40 min)` | Finished and not looked at yet |
+| 🟡 `working · Fix login bug · ~/code/api` | What it's working on, then its folder |
+| ⚪️ `idle` | Nothing to do |
+
+When an agent reports its own label to herdr (`Waiting for approval`), that label is shown instead.
+
+The menu-bar badge reads `1 needs you · 2 working` and hides when no agent runs.
+
+## Answer
+
+- **↵ on an agent that needs you** opens *Answer…*: the choices on its screen, one row each
+  (`1. Yes`, `2. Yes, and don't ask again`, or *Yes* / *No* for a `[y/n]` prompt). The one you
+  picked last time it asked this question says *your last answer*. *Type a reply…* sends anything else.
+- **Several waiting?** The list starts with *Answer All*: every agent's choices in one list.
+- **Click the badge**: answers the agents that need you, or jumps to one that's done.
+- **↵ on any other agent** jumps to its pane and brings your terminal to the front.
+
+What you send goes to the agent as typed text through `herdr agent prompt`; it's never run as a command.
+
+## ⌘K on an agent
+
+| Action | Does |
+|---|---|
+| Read Its Screen | Its last 40 lines, live |
+| Answer… | Its choices, as above |
+| Jump to Pane | Shows its pane in herdr |
+| Why This Status? | herdr's own explanation (`herdr agent explain`) |
+| Copy Pane ID | For scripts: `herdr agent read <id>` |
+
+## Settings
+
+In `~/.config/euclid/config.toml`:
+
+```toml
+[plugin.herdr]
+app    = "Ghostty"  # the terminal running herdr, brought to the front when you jump ("" = don't)
+notify = "true"     # a notification when an agent starts waiting on you, with its question
+nudge  = "10"       # one more notification if it's still waiting after 10 minutes ("" = never)
+```
+
+## Agents you start from Euclid
+
+The `handoff` mod (⇧⌘A) and the `claude-sessions` plugin open agents in a new herdr tab while herdr
+runs, named after what you handed off, so they show up here too. `herdr-run tab|split|split-down <command>`
+does the same from your own actions.
