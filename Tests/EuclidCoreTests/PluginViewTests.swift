@@ -723,6 +723,134 @@ import Testing
         #expect(try await open("./answers.sh all").view?.items.map(\.title) == ["No agent needs you"])
     }
 
+    /// nudge = "10": one more notification when an agent is still waiting after 10 minutes, once per wait.
+    @Test func herdrNudgesWhenAnAgentKeepsWaiting() async throws {
+        let hd = try install("herdr", settings: ["app": "", "nudge": "10"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then printf 'Edit app.ts?\\n  1. Yes\\n'; else cat "$d/agents.json"; fi
+            """)
+        try script(bin, "terminal-notifier", "#!/bin/sh\necho \"$4\" >> \"$(dirname \"$0\")/notified\"\n")
+        func waiting(seq: Int) throws {
+            try #"{"result":{"agents":[{"pane_id":"w1:p1","name":"claude","agent_status":"blocked","state_change_seq":\#(seq)}]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func notified() -> [String] {
+            ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        func path(_ kind: String) async throws -> String {
+            try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-\#(kind)-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        }
+        let since = try await path("since"), nudged = try await path("nudged"), seen = try await path("notified")
+        defer { for f in [since, nudged, seen] { try? FileManager.default.removeItem(atPath: f) } }
+        func waitedSince(_ seq: Int, minutes: Int) throws {
+            try "w1:p1\t\(seq)\t\(Int(Date().timeIntervalSince1970) - minutes * 60 - 5)\n".write(toFile: since, atomically: true, encoding: .utf8)
+        }
+
+        try waiting(seq: 5)
+        _ = try await hd.run("./badge.sh", bin: bin)      // takes note
+        _ = try await hd.run("./badge.sh", bin: bin)      // starts its clock: nothing yet
+        #expect(notified().isEmpty)
+        try waitedSince(5, minutes: 11)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified() == ["claude still needs you (11 min): Edit app.ts?"])
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == 1)                     // once per wait
+
+        try waiting(seq: 7)                                // it moved on and waits anew
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == 1)                     // a fresh wait: its clock restarts
+        try waitedSince(7, minutes: 25)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().last == "claude still needs you (25 min): Edit app.ts?")
+
+        for setting in ["", "soon", "0"] {                 // off, and never a broken notification
+            let off = try install("herdr", settings: ["app": "", "nudge": setting])
+            defer { try? FileManager.default.removeItem(at: off.dir) }
+            let offSince = try await off.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-since-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: offSince) }
+            try "w1:p1\t7\t\(Int(Date().timeIntervalSince1970) - 25 * 60)\n".write(toFile: offSince, atomically: true, encoding: .utf8)
+            _ = try await off.run("./badge.sh", bin: bin)
+            _ = try await off.run("./badge.sh", bin: bin)  // 25 min waiting, but no nudge
+            #expect(notified().count == 2, "nudge = \(setting)")
+        }
+    }
+
+    /// Answer… marks the choice you sent last time the agent asked this same question.
+    @Test func herdrRemembersYourLastAnswer() async throws {
+        let hd = try install("herdr", settings: ["app": "", "notify": "false"])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            case "$1 $2" in
+              "agent read") cat "$d/screen" ;;
+              "agent prompt") echo "$4" >> "$d/sent" ;;
+            esac
+            exit 0
+            """)
+        let answers = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-answers-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+        defer { try? FileManager.default.removeItem(atPath: answers) }
+        func screen(_ question: String) throws {
+            try "│ \(question) │\n❯ 1. Yes\n  2. Yes, and don't ask again\n  3. No\n".write(to: bin.appendingPathComponent("screen"), atomically: true, encoding: .utf8)
+        }
+        func subtitles() async throws -> [String?] {
+            try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items.prefix(3).map(\.subtitle)
+        }
+
+        try screen("Do you want to make this edit to app.ts?")
+        var rows = try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items
+        #expect(try await subtitles() == ["Sends 1", "Sends 2", "Sends 3"])      // never answered: no mark
+        _ = try await hd.activate(rows[1], bin: bin)                          // "2. Yes, and don't ask again"
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+
+        rows = try #require(PluginResult.parse(Data(try await hd.run("./answers.sh w1:p1", bin: bin).utf8)).view).items
+        let typed = try #require(rows.first { $0.title == "Type a reply…" })
+        _ = try await hd.activate(typed, arguments: ["use the other file"], bin: bin) // typed text isn't a choice: not kept
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+
+        try screen("Run the migration?")                                      // another question: nothing marked
+        #expect(try await subtitles() == ["Sends 1", "Sends 2", "Sends 3"])
+        _ = try await hd.activate(rows[0], bin: bin)                          // answers 1 to this one
+        #expect(try await subtitles() == ["Sends 1 · your last answer", "Sends 2", "Sends 3"])
+        try screen("Do you want to make this edit to app.ts?")                // the first keeps its own
+        #expect(try await subtitles() == ["Sends 1", "Sends 2 · your last answer", "Sends 3"])
+        #expect(try String(contentsOf: bin.appendingPathComponent("sent"), encoding: .utf8) == "2\nuse the other file\n1\n")
+    }
+
+    /// docs/herdr.md stays true: it names every setting and every ⌘K action the plugin has.
+    @Test func herdrHowToCoversTheRealPlugin() throws {
+        let root = #filePath.components(separatedBy: "/Tests/")[0]
+        let doc = try String(contentsOfFile: root + "/docs/herdr.md", encoding: .utf8)
+        let files = try #require(PluginGuide.examples["herdr"])
+        let manifest = try #require(files.first { $0.name == "plugin.toml" }).text
+        let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
+            .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        #expect(settings == ["app", "notify", "nudge"])
+        for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
+        let lib = try #require(files.first { $0.name == "lib.sh" }).text
+        let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
+        #expect(actions.count == 5)
+        for title in actions { #expect(doc.contains("| \(title) |"), "docs/herdr.md doesn't list ⌘K \(title)") }
+        let readme = try String(contentsOfFile: root + "/README.md", encoding: .utf8)
+        #expect(readme.contains("](docs/herdr.md)"))
+    }
+
+    /// The page's config example is real: Euclid loads it without a warning, and the scripts get what it says.
+    @Test func herdrHowToConfigExampleLoads() throws {
+        let root = #filePath.components(separatedBy: "/Tests/")[0]
+        let doc = try String(contentsOfFile: root + "/docs/herdr.md", encoding: .utf8)
+        let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
+        let loaded = try ConfigLoader.parse(toml)
+        #expect(loaded.issues.isEmpty, "\(loaded.issues)")
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10"])
+    }
+
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
     @Test func handoffGivesTheAgentTheResult() async throws {
         let ho = try install("handoff", settings: ["terminal": #"printf %s\n"#]) // the "terminal" prints what it would run

@@ -2382,6 +2382,7 @@ click = "./answers.sh next"  # answers the agents that need you (or jumps to one
 app    = "Ghostty"  # the terminal running herdr, brought to the front on ↵ (empty = don't)
 notify = "true"     # a notification when an agent starts waiting on you ("false" = badge only);
                     # with terminal-notifier installed, clicking it jumps to the agent
+nudge  = ""         # minutes: one more notification when it is still waiting after that long (empty = never)
 """#
 
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
@@ -2443,9 +2444,11 @@ icon() {
 # What a waiting agent asks: the last line on its screen with a "?" that isn't a menu choice
 # ("Do you want to make this edit to app.ts?"), at most 100 characters; empty if none.
 question() {
-  herdr agent read "$1" --source visible --lines 30 2>/dev/null |
+  herdr agent read "$1" --source visible --lines 30 2>/dev/null | question_in
+}
+question_in() { # the same, from a screen on stdin
     awk '{ sub(/^[ \t│|>❯›»*•]+/, ""); sub(/[ \t│|]+$/, "") } /\?/ && !/^[1-9][.)] / { q = $0 } END { print q }' |
-    jq -Rr 'if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
+    jq -Rr 'gsub("\\t"; " ") | if length > 100 then .[:99] + "…" else . end' 2>/dev/null || true
 }
 
 # question, read once per state: the answer is kept until herdr's state_change_seq for the agent moves on,
@@ -2464,9 +2467,9 @@ asked() {
   printf '%s\n' "$q"
 }
 
-# How long it has been in its state: "12 min", "2 h"; empty under a minute or without herdr's seq.
-# Counted from when Euclid first listed it in that state, so it can be up to a refresh late. <pane id> <seq>
-waited() {
+# Seconds it has been in its state, counted from when Euclid first listed it there (so up to a refresh
+# late); nothing without herdr's state_change_seq. <pane id> <seq>
+age() {
   [ "${2:-0}" != 0 ] || return 0
   since=$(since_file)
   now=$(date +%s)
@@ -2476,11 +2479,31 @@ waited() {
     { [ -f "$since" ] && awk -F '\t' -v t="$1" '$1 != t' "$since"; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$since.$$" &&
       mv -f "$since.$$" "$since"
   fi
-  age=$(( now - at ))
+  echo $(( now - at ))
+}
+
+# How long it has been in its state, for people: "12 min", "2 h"; empty under a minute or without the seq.
+waited() {
+  age=$(age "$1" "$2")
+  [ -n "$age" ] || return 0
   if [ "$age" -ge 86400 ]; then echo "$(( age / 86400 )) d"
   elif [ "$age" -ge 3600 ]; then echo "$(( age / 3600 )) h"
   elif [ "$age" -ge 60 ]; then echo "$(( age / 60 )) min"
   fi
+}
+
+# The choice you sent last time an agent asked this exact question ("2"), so Answer… can mark it.
+answers_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-answers-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
+last_answer() { # <question>
+  [ -n "$1" ] && [ -f "$(answers_file)" ] || return 0
+  awk -F '\t' -v q="$1" '$1 == q { a = $2 } END { if (a != "") print a }' "$(answers_file)"
+}
+remember() { # <question> <answer>: only menu choices and y/n, the newest 200 questions
+  [ -n "$1" ] || return 0
+  case $2 in [1-9]|y|n) ;; *) return 0 ;; esac
+  f=$(answers_file)
+  { [ -f "$f" ] && awk -F '\t' -v q="$1" '$1 != q' "$f"; printf '%s\t%s\n' "$1" "$2"; } | tail -n 200 > "$f.$$" &&
+    mv -f "$f.$$" "$f"
 }
 
 # A pane id goes into commands, so only plain ids are accepted (w1:p2, my-agent).
@@ -2542,38 +2565,54 @@ exit 0
 #!/bin/sh
 # The badge: "1 needs you · 2 working". Prints nothing (hidden) while herdr or its agents aren't running.
 # With notify = "true", also a macOS notification for each agent that started waiting on you since the
-# last check (the first check after install only takes note, so you aren't flooded).
+# last check (the first check after install only takes note, so you aren't flooded), and with nudge = "<min>",
+# one more for an agent still waiting after that many minutes.
 . ./lib.sh 2>/dev/null || exit 0
 list=$(agents 2>/dev/null) || exit 0
 printf '%s\n' "$list" | summary
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
-blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $6 }')
-# Kept outside the plugin folder, so writing it never looks like an edit to Euclid.
+blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 "\t" $6 }')
 # terminal-notifier (brew install terminal-notifier) makes a click jump to the agent; else osascript.
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
 herdr=$(command -v herdr)
 app=${EUCLID_SETTING_APP-Ghostty}
-seen="${TMPDIR:-/tmp}/euclid-herdr-notified-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"
-if [ -f "$seen" ]; then
-  printf '%s\n' "$blocked" | while IFS="$tab" read -r target name; do
-    [ -n "$target" ] && ! grep -qxF "$target" "$seen" || continue
-    case $target in -*|*[!A-Za-z0-9:_.-]*) continue ;; esac
-    # Its question in the banner, so you can tell an approval from a crash without switching.
-    asks=$(question "$target")
-    message="$name needs you${asks:+: $asks}"
-    if [ -n "$notifier" ]; then
-      # A click jumps to the agent. The target is a plain id (checked above); the app is quoted.
-      jump="'$herdr' agent focus '$target'"
-      case $app in *"'"*) ;; ?*) jump="$jump && open -a '$app'" ;; esac
-      "$notifier" -title Herdr -message "$message" -group "herdr-$target" -execute "$jump" >/dev/null 2>&1 || true
-    else
-      # The name is an argument, never part of the script text.
-      osascript - "Herdr" "$message" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+notify() { # <pane id> <message>
+  if [ -n "$notifier" ]; then
+    # A click jumps to the agent. The target is a plain id (checked by the caller); the app is quoted.
+    jump="'$herdr' agent focus '$1'"
+    case $app in *"'"*) ;; ?*) jump="$jump && open -a '$app'" ;; esac
+    "$notifier" -title Herdr -message "$2" -group "herdr-$1" -execute "$jump" >/dev/null 2>&1 || true
+  else
+    # The message is an argument, never part of the script text.
+    osascript - "Herdr" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true
 on run argv
   display notification (item 2 of argv) with title (item 1 of argv)
 end run
 APPLESCRIPT
+  fi
+}
+# Kept outside the plugin folder, so writing them never looks like an edit to Euclid.
+key=$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)
+seen="${TMPDIR:-/tmp}/euclid-herdr-notified-$key"
+nudged="${TMPDIR:-/tmp}/euclid-herdr-nudged-$key"
+nudge=${EUCLID_SETTING_NUDGE:-}
+case $nudge in *[!0-9]*|0) nudge="" ;; esac
+[ -f "$nudged" ] || : > "$nudged"
+if [ -f "$seen" ]; then
+  printf '%s\n' "$blocked" | while IFS="$tab" read -r target seq name; do
+    case $target in ''|-*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    age=$(age "$target" "$seq") # also starts its clock, so "(12 min)" is right without the list open
+    if ! grep -qxF "$target" "$seen"; then
+      # Its question in the banner, so you can tell an approval from a crash without switching.
+      asks=$(question "$target")
+      notify "$target" "$name needs you${asks:+: $asks}"
+    elif [ -n "$nudge" ] && ! grep -qxF "$target$tab$seq" "$nudged"; then
+      # Still waiting after `nudge` minutes in this same state: once more, then not again until it waits anew.
+      [ -n "$age" ] && [ "$age" -ge $(( nudge * 60 )) ] || continue
+      printf '%s\t%s\n' "$target" "$seq" >> "$nudged"
+      asks=$(asked "$target" "$seq")
+      notify "$target" "$name still needs you ($(waited "$target" "$seq"))${asks:+: $asks}"
     fi
   done
 fi
@@ -2617,7 +2656,9 @@ set -eu
 valid_target "${1:-}"
 text=${2:-}
 [ -n "$text" ] || { echo "type an answer first" >&2; exit 64; }
+asked=$(question "$1") # read before answering, while the question is still on screen
 herdr agent prompt "$1" "$text" >/dev/null
+remember "$asked" "$text"
 echo '{"notice":"Sent"}'
 """#
 
@@ -2642,10 +2683,13 @@ choices() {
   if printf '%s\n' "$screen" | tail -n 5 | grep -Eqi '[[(]y/n[])]|[[(]yes/no[])]'; then
     printf 'y\tYes\nn\tNo\n' >> "$tmp"
   fi
+  # Asked this before? Mark what you answered then.
+  last=$(last_answer "$(printf '%s\n' "$screen" | question_in)")
   while IFS="$tab" read -r n label; do
-    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" '
+    jq -cn --arg t "$1" --arg who "${2:-}" --arg n "$n" --arg l "$label" --arg last "$last" '
       ($l | gsub("^\\s+|\\s+$"; "")) as $l
-      | {title: (if $who == "" then $l else $who + ": " + $l end), subtitle: ("Sends " + $n),
+      | {title: (if $who == "" then $l else $who + ": " + $l end),
+         subtitle: ("Sends " + $n + (if $n == $last then " · your last answer" else "" end)),
          icon: ({"y": "checkmark", "n": "xmark"}[$n] // ($n + ".circle")), run: ("./reply.sh " + $t + " " + $n),
          id: ("answer:" + (if $who == "" then "" else $t + ":" end) + $n)}'
   done < "$tmp"

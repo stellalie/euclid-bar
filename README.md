@@ -76,8 +76,8 @@ with `euclid-bar --plugin add <name>`:
 | `volume` *(plugin)* | Volume Up, Down and Mute rows, `vol 40`, and Set Volume with a dropdown |
 | `kill-process` *(plugin)* | Your processes, busiest first, refreshing live; `↵` quits one, `↵` again force-quits; `kill chrome` finds one |
 | `docker` *(plugin)* | Your containers, live: logs (live too), a shell, open its port, start, stop, restart |
-| `herdr` *(plugin)* | Your [herdr](https://herdr.dev) coding agents, live, the ones waiting on you first (and on the empty bar); `↵` jumps to the agent's pane; the bar's badge says `1 needs you · 2 working`, and a notification when one starts waiting on you (click it to jump there, with `terminal-notifier`) |
-| `claude-sessions` *(plugin)* | Your recent Claude Code sessions by title, folder and age; `↵` resumes one in Ghostty, right where you left it |
+| `herdr` *(plugin)* | Your [herdr](https://herdr.dev) coding agents, live: the one waiting on you longest first, with what it asks (`needs you (12 min) · Edit app.ts?`) or what it's working on. `↵` on one that needs you answers it: its own choices, one key each (`1. Yes`, `y`), your last answer marked, or type a reply; *Answer All* when several wait. The badge says `1 needs you · 2 working` (click: answer them); a notification says what it asks, and `nudge = "10"` sends one more after 10 minutes ([how-to](docs/herdr.md)) |
+| `claude-sessions` *(plugin)* | Your recent Claude Code sessions by title, folder and age; `↵` resumes one where you left it (its herdr pane if it's running there, else a new tab) |
 
 **Without opening the panel.** Type a snippet's keyword in any app and it turns into the snippet
 (`[expansion] enabled`: opt-in, needs Accessibility). Give any app, project, action or snippet its
@@ -360,9 +360,9 @@ run    = 'open "https://www.google.com/search?q=$EUCLID_QUERY_URL"'
 Unset, it's your macOS default text editor.
 
 ```toml
-editor = "Sublime Text"            # an app: by name, or a path like "/Applications/Zed.app"
-editor = "subl"                    # or a command on your PATH; the file is added at the end
-editor = 'code --new-window "$1"'  # or a command with $1 where the file goes
+editor = "Sublime Text"              # an app: by name, or a path like "/Applications/Zed.app"
+# editor = "subl"                    # or a command on your PATH; the file is added at the end
+# editor = 'code --new-window "$1"'  # or a command with $1 where the file goes
 ```
 
 Validate it from a terminal (great in dotfiles CI):
@@ -623,6 +623,9 @@ the plugins folder (it reads `AGENTS.md` there), e.g. "make ⌘G open the select
 Desktop". Euclid loads it on save; `--try-plugin <id>` checks it.
 
 ```toml
+# ~/.config/euclid/plugins/my-mod/plugin.toml
+name = "My mod"
+
 [[on]]                      # clipboard · open · choose · app
 event = "clipboard"
 run   = "./clean.sh"        # $1 = the copied text; print {"copy":"…"} to replace it
