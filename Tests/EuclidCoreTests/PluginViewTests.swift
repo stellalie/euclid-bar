@@ -824,6 +824,16 @@ import Testing
         _ = try await hd.run("./badge.sh", bin: bin)
         #expect(notified().last == "claude needs you: Run tests?")        // banners again
 
+        // A mute ends when that agent finishes: its next question gets a banner, well inside the 30 min.
+        _ = try await hd.run("./mute.sh w1:p1", bin: bin)
+        try #"{"result":{"agents":[{"pane_id":"w1:p1","name":"claude","agent_status":"done","state_change_seq":5}]}}"#
+            .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        let banners = notified().count
+        try waiting(["w1:p1"], seq: 6)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == banners + 1 && notified().last == "claude needs you: Run tests?")
+
         _ = try await hd.run("./mute.sh w1:p1 1", bin: bin)               // expired mutes don't count
         let f = files[2]
         try "w1:p1\t\(Int(Date().timeIntervalSince1970) - 5)\n".write(toFile: f, atomically: true, encoding: .utf8)

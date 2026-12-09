@@ -2590,6 +2590,13 @@ list=$(agents 2>/dev/null) || exit 0
 # 🔕 in front while Mute All is on, so you know why no banner comes.
 badge=$(printf '%s\n' "$list" | summary)
 [ -z "$badge" ] || { ! muted "*" || badge="🔕 $badge"; printf '%s\n' "$badge"; }
+# Muting one agent lasts until it finishes its task: its next question is new work, so it gets a banner.
+# (Mute All stays on for its hour.)
+finished=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "done" { print $3 }')
+mf=$(muted_file)
+if [ -n "$finished" ] && [ -f "$mf" ]; then
+  printf '%s\n' "$finished" | awk -F '\t' 'NR == FNR { d[$1] = 1; next } !($1 in d)' - "$mf" > "$mf.$$" && mv -f "$mf.$$" "$mf"
+fi
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
 blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 "\t" $6 }')
