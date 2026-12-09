@@ -46,7 +46,11 @@ What you send goes to the agent as typed text through `herdr agent prompt`; it's
 | Why This Status? | herdr's own explanation (`herdr agent explain`) |
 | Mute for 30 Min | No notifications from that agent for 30 minutes; it stays in the list and the badge |
 | Unmute | Notifications again (shown instead of Mute while it's muted) |
+| Unmute All | Shown while every agent is muted (see below) |
 | Copy Pane ID | For scripts: `herdr agent read <id>` |
+
+**In a meeting?** The live list (Herdr Agents) ends with **Mute All for 1 Hour**: no banners from any
+agent, while the badge keeps counting. The same row then says **Unmute All**.
 
 ## Settings
 

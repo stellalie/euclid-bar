@@ -2511,11 +2511,12 @@ valid_target() {
   case $1 in ''|-*|*[!A-Za-z0-9:_.-]*) echo "not a herdr agent: $1" >&2; exit 64 ;; esac
 }
 
-# Muted agents get no banners until the time written next to them (epoch seconds), one line each.
+# Muted agents get no banners until the time written next to them (epoch seconds), one line each;
+# "*" mutes them all (Mute All for 1 Hour).
 muted_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
-muted() { # <pane id>: true while that agent is muted
+muted() { # <pane id, or *>: true while that agent (or every agent) is muted
   f=$(muted_file); [ -f "$f" ] || return 1
-  awk -F '\t' -v t="$1" -v now="$(date +%s)" '$1 == t && $2 > now { found = 1 } END { exit !found }' "$f"
+  awk -F '\t' -v t="$1" -v now="$(date +%s)" '($1 == t || $1 == "*") && $2 > now { found = 1 } END { exit !found }' "$f"
 }
 
 # One agent as a JSON item, with ⌘K actions.
@@ -2524,7 +2525,7 @@ row() { # rank status target seq status-text name where
   q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
   # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
   a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
-  m=""; ! muted "$3" || m=muted
+  m=""; ! muted "$3" || m=muted; ! muted "*" || m="all muted"
   jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}${m:+ · $m}" --arg m "$m" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
@@ -2533,7 +2534,8 @@ row() { # rank status target seq status-text name where
                {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
                {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
-               (if $m != "" then {title: "Unmute", run: ("./mute.sh " + $t + " off"), icon: "bell"}
+               (if $m == "all muted" then {title: "Unmute All", run: "./mute.sh all off", icon: "bell"}
+                elif $m != "" then {title: "Unmute", run: ("./mute.sh " + $t + " off"), icon: "bell"}
                 else {title: "Mute for 30 Min", run: ("./mute.sh " + $t), icon: "bell.slash"} end),
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
 }
@@ -2568,6 +2570,12 @@ fi
 printf '%s\n' "$list" | while IFS="$(printf '\t')" read -r rank st target seq stext name where; do
   [ -n "$target" ] && row "$rank" "$st" "$target" "$seq" "$stext" "$name" "$where"
 done
+# Last, after the agents. In a meeting: no banners from any agent for an hour; the badge keeps counting.
+if muted "*"; then
+  echo '{"title":"Unmute All","subtitle":"Agents are muted: no notifications","icon":"bell","run":"./mute.sh all off","id":"herdr:mute-all"}'
+else
+  echo '{"title":"Mute All for 1 Hour","subtitle":"No notifications from any agent; they stay listed","icon":"bell.slash","run":"./mute.sh all","id":"herdr:mute-all"}'
+fi
 exit 0
 """#
 
@@ -2633,21 +2641,23 @@ printf '%s\n' "$blocked" | cut -f 1 > "$seen"
     static let herdrMute = #"""
 #!/bin/sh
 # ./mute.sh <pane id> [minutes]: no notifications for that agent for a while (default 30); it stays in
-# the list and the badge. ./mute.sh <pane id> off: banners again.
+# the list and the badge. ./mute.sh <pane id> off: banners again. ./mute.sh all [minutes]: every agent
+# (default 60), e.g. for a meeting.
 set -eu
 . ./lib.sh
 target=${1:-}; minutes=${2:-30}
-valid_target "$target"
+if [ "$target" = all ]; then target="*"; minutes=${2:-60}; else valid_target "$target"; fi
 f=$(muted_file)
 keep() { [ -f "$f" ] && awk -F '\t' -v t="$target" -v now="$(date +%s)" '$1 != t && $2 > now' "$f" || true; }
 if [ "$minutes" = off ]; then
   keep > "$f.$$" && mv -f "$f.$$" "$f"
-  echo '{"notice":"Notifications back on for this agent"}'
+  [ "$target" = "*" ] && echo '{"notice":"Notifications back on"}' || echo '{"notice":"Notifications back on for this agent"}'
   exit 0
 fi
 case $minutes in ''|*[!0-9]*|0) echo "minutes must be a whole number: $minutes" >&2; exit 64 ;; esac
 { keep; printf '%s\t%s\n' "$target" $(( $(date +%s) + minutes * 60 )); } > "$f.$$" && mv -f "$f.$$" "$f"
-echo "{\"notice\":\"Muted for $minutes min\"}"
+[ "$target" = "*" ] && what="All agents muted" || what=Muted
+echo "{\"notice\":\"$what for $minutes min\"}"
 """#
 
     static let herdrFocus = #"""

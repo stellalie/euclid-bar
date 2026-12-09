@@ -462,7 +462,7 @@ import Testing
         let list = try #require(try await open("./agents.sh").view)
         #expect(list.reload == "./agents.sh")
         #expect(list.refreshSeconds == 2)
-        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1"])
+        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1", "herdr:mute-all"])
 
         #expect(try await hd.run("./badge.sh", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)
                 == "1 needs you · 1 working · 1 done")
@@ -502,9 +502,9 @@ import Testing
         let bin = hd.dir.appendingPathComponent("bin")
         try script(bin, "herdr", "#!/bin/sh\n[ \"$1 $2\" = 'agent list' ] && cat '\(fixture.path)'\nexit 0\n")
         let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
-        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
-        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
-        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
+        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2", "Mute All for 1 Hour"]) // your name, else herdr's display name
+        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔", "bell.slash"])
+        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2", "./mute.sh all"])
         #expect(list.items[2].subtitle == "working · Fix login bug · /Users/me/code/api") // its task, then its folder
         #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
     }
@@ -621,7 +621,7 @@ import Testing
         var list = try await rows()
         #expect(list.map(\.subtitle) == ["Answer All 2" == list.first?.title ? "Every agent that needs you, in one list" : nil,
                                          "Waiting for approval · Edit app.ts?", "needs you · Edit app.ts?",
-                                         "Thinking hard"].compactMap { $0 })
+                                         "Thinking hard", "No notifications from any agent; they stay listed"].compactMap { $0 })
         _ = try await rows()
         _ = try await rows()
         // w1:p1 (seq 4) read once; w1:p3 reports no seq (an older herdr), so it's read every time.
@@ -667,7 +667,7 @@ import Testing
         try "w1:p1\t2\t\(now - 9000)\nw1:p1\t3\t\(now - 300)\nw1:p2\t8\t\(now - 2400)\n"
             .write(toFile: since, atomically: true, encoding: .utf8)
         let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
-        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy"])
+        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy", "Mute All for 1 Hour"])
         #expect(list.items[1].subtitle == "needs you (40 min)")
         _ = try await hd.run("./focus.sh next", bin: bin)
         let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
@@ -830,6 +830,23 @@ import Testing
         #expect(!(try await hd.run("./items.sh", bin: bin).contains("· muted")))
         await #expect(throws: (any Error).self) { try await hd.run("./mute.sh 'w1;rm' 5", bin: bin) }
         await #expect(throws: (any Error).self) { try await hd.run("./mute.sh w1:p1 soon", bin: bin) }
+
+        // Mute All for 1 Hour: the live list offers it, and then no agent sends a banner.
+        try FileManager.default.removeItem(atPath: f)
+        let list = try await hd.run("./agents.sh", bin: bin)
+        #expect(list.contains(#""title":"Mute All for 1 Hour""#) && list.contains(#""run":"./mute.sh all""#))
+        #expect(try await hd.run("./mute.sh all", bin: bin).contains("All agents muted for 60 min"))
+        let mutedList = try await hd.run("./agents.sh", bin: bin)
+        #expect(mutedList.contains(#""title":"Unmute All""#) && !mutedList.contains("Mute All for 1 Hour"))
+        #expect(mutedList.contains("· all muted") && mutedList.contains(#""run":"./mute.sh all off""#))
+        let before = notified().count
+        try waiting([], seq: 5)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        try waiting(["w1:p1", "w1:p2"], seq: 6)
+        #expect(try await hd.run("./badge.sh", bin: bin).contains("2 need"))   // still counted
+        #expect(notified().count == before)                                   // no banners
+        #expect(try await hd.run("./mute.sh all off", bin: bin).contains("back on"))
+        #expect(try await hd.run("./agents.sh", bin: bin).contains("Mute All for 1 Hour"))
     }
 
     /// Answer… marks the choice you sent last time the agent asked this same question.
@@ -888,7 +905,7 @@ import Testing
         for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
         let lib = try #require(files.first { $0.name == "lib.sh" }).text
         let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
-        #expect(actions.count == 7)
+        #expect(actions.count == 8)
         for title in actions { #expect(doc.contains("| \(title) |"), "docs/herdr.md doesn't list ⌘K \(title)") }
         let readme = try String(contentsOfFile: root + "/README.md", encoding: .utf8)
         #expect(readme.contains("](docs/herdr.md)"))
