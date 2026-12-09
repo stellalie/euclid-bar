@@ -44,6 +44,8 @@ What you send goes to the agent as typed text through `herdr agent prompt`; it's
 | Answer… | Its choices, as above |
 | Jump to Pane | Shows its pane in herdr |
 | Why This Status? | herdr's own explanation (`herdr agent explain`) |
+| Mute for 30 Min | No notifications from that agent for 30 minutes; it stays in the list and the badge |
+| Unmute | Notifications again (shown instead of Mute while it's muted) |
 | Copy Pane ID | For scripts: `herdr agent read <id>` |
 
 ## Settings

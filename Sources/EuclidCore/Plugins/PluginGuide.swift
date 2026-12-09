@@ -47,7 +47,7 @@ public enum PluginGuide {
         "herdr": [("plugin.toml", herdrManifest, false), ("lib.sh", herdrLib, false), ("items.sh", herdrItems, true),
                   ("agents.sh", herdrAgents, true), ("badge.sh", herdrBadge, true), ("focus.sh", herdrFocus, true),
                   ("explain.sh", herdrExplain, true), ("read.sh", herdrRead, true),
-                  ("reply.sh", herdrReply, true), ("answers.sh", herdrAnswers, true)],
+                  ("reply.sh", herdrReply, true), ("answers.sh", herdrAnswers, true), ("mute.sh", herdrMute, true)],
         "claude-sessions": [("plugin.toml", claudeSessionsManifest, false), ("items.sh", claudeSessionsItems, true),
                             ("resume.sh", claudeSessionsResume, true)],
     ]

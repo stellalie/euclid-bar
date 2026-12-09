@@ -2511,13 +2511,21 @@ valid_target() {
   case $1 in ''|-*|*[!A-Za-z0-9:_.-]*) echo "not a herdr agent: $1" >&2; exit 64 ;; esac
 }
 
+# Muted agents get no banners until the time written next to them (epoch seconds), one line each.
+muted_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
+muted() { # <pane id>: true while that agent is muted
+  f=$(muted_file); [ -f "$f" ] || return 1
+  awk -F '\t' -v t="$1" -v now="$(date +%s)" '$1 == t && $2 > now { found = 1 } END { exit !found }' "$f"
+}
+
 # One agent as a JSON item, with ⌘K actions.
 row() { # rank status target seq status-text name where
   # One that needs you shows what it asks instead of its folder: you see the question in the bar.
   q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
   # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
   a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
-  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
+  m=""; ! muted "$3" || m=muted
+  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}${m:+ · $m}" --arg m "$m" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
@@ -2525,6 +2533,8 @@ row() { # rank status target seq status-text name where
                {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
                {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
+               (if $m != "" then {title: "Unmute", run: ("./mute.sh " + $t + " off"), icon: "bell"}
+                else {title: "Mute for 30 Min", run: ("./mute.sh " + $t), icon: "bell.slash"} end),
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
 }
 """#
@@ -2603,6 +2613,7 @@ if [ -f "$seen" ]; then
   printf '%s\n' "$blocked" | while IFS="$tab" read -r target seq name; do
     case $target in ''|-*|*[!A-Za-z0-9:_.-]*) continue ;; esac
     age=$(age "$target" "$seq") # also starts its clock, so "(12 min)" is right without the list open
+    ! muted "$target" || continue # muted from ⌘K: the badge still counts it, no banner
     if ! grep -qxF "$target" "$seen"; then
       # Its question in the banner, so you can tell an approval from a crash without switching.
       asks=$(question "$target")
@@ -2617,6 +2628,26 @@ if [ -f "$seen" ]; then
   done
 fi
 printf '%s\n' "$blocked" | cut -f 1 > "$seen"
+"""#
+
+    static let herdrMute = #"""
+#!/bin/sh
+# ./mute.sh <pane id> [minutes]: no notifications for that agent for a while (default 30); it stays in
+# the list and the badge. ./mute.sh <pane id> off: banners again.
+set -eu
+. ./lib.sh
+target=${1:-}; minutes=${2:-30}
+valid_target "$target"
+f=$(muted_file)
+keep() { [ -f "$f" ] && awk -F '\t' -v t="$target" -v now="$(date +%s)" '$1 != t && $2 > now' "$f" || true; }
+if [ "$minutes" = off ]; then
+  keep > "$f.$$" && mv -f "$f.$$" "$f"
+  echo '{"notice":"Notifications back on for this agent"}'
+  exit 0
+fi
+case $minutes in ''|*[!0-9]*|0) echo "minutes must be a whole number: $minutes" >&2; exit 64 ;; esac
+{ keep; printf '%s\t%s\n' "$target" $(( $(date +%s) + minutes * 60 )); } > "$f.$$" && mv -f "$f.$$" "$f"
+echo "{\"notice\":\"Muted for $minutes min\"}"
 """#
 
     static let herdrFocus = #"""
