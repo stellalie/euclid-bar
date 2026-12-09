@@ -843,9 +843,10 @@ import Testing
         try waiting([], seq: 5)
         _ = try await hd.run("./badge.sh", bin: bin)
         try waiting(["w1:p1", "w1:p2"], seq: 6)
-        #expect(try await hd.run("./badge.sh", bin: bin).contains("2 need"))   // still counted
+        #expect(try await hd.run("./badge.sh", bin: bin) == "🔕 2 need you\n")  // still counted, and says why it's quiet
         #expect(notified().count == before)                                   // no banners
         #expect(try await hd.run("./mute.sh all off", bin: bin).contains("back on"))
+        #expect(try await hd.run("./badge.sh", bin: bin) == "2 need you\n")
         #expect(try await hd.run("./agents.sh", bin: bin).contains("Mute All for 1 Hour"))
     }
 

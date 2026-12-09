@@ -50,7 +50,7 @@ What you send goes to the agent as typed text through `herdr agent prompt`; it's
 | Copy Pane ID | For scripts: `herdr agent read <id>` |
 
 **In a meeting?** The live list (Herdr Agents) ends with **Mute All for 1 Hour**: no banners from any
-agent, while the badge keeps counting. The same row then says **Unmute All**.
+agent, while the badge keeps counting (with 🔕 in front). The same row then says **Unmute All**.
 
 ## Settings
 

@@ -2587,7 +2587,9 @@ exit 0
 # one more for an agent still waiting after that many minutes.
 . ./lib.sh 2>/dev/null || exit 0
 list=$(agents 2>/dev/null) || exit 0
-printf '%s\n' "$list" | summary
+# 🔕 in front while Mute All is on, so you know why no banner comes.
+badge=$(printf '%s\n' "$list" | summary)
+[ -z "$badge" ] || { ! muted "*" || badge="🔕 $badge"; printf '%s\n' "$badge"; }
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
 blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 "\t" $6 }')
