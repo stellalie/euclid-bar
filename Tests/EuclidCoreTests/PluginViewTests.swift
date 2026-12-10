@@ -841,6 +841,20 @@ import Testing
         await #expect(throws: (any Error).self) { try await hd.run("./mute.sh 'w1;rm' 5", bin: bin) }
         await #expect(throws: (any Error).self) { try await hd.run("./mute.sh w1:p1 soon", bin: bin) }
 
+        // The mute setting sets how long, and the ⌘K title says so; nonsense falls back to 30.
+        for (setting, title, minutes) in [("10", "Mute for 10 Min", 10), ("soon", "Mute for 30 Min", 30)] {
+            let custom = try install("herdr", settings: ["app": "", "mute": setting])
+            defer { try? FileManager.default.removeItem(at: custom.dir) }
+            let mutedPath = try await custom.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: mutedPath) }
+            try waiting(["w1:p1"], seq: 9)
+            #expect(try await custom.run("./items.sh", bin: bin).contains(#""title":"\#(title)""#))
+            #expect(try await custom.run("./mute.sh w1:p1", bin: bin).contains("Muted for \(minutes) min"))
+            let until = try #require(Int(try String(contentsOfFile: mutedPath, encoding: .utf8).split(separator: "\t")[1]
+                .trimmingCharacters(in: .whitespacesAndNewlines)))
+            #expect(abs(until - Int(Date().timeIntervalSince1970) - minutes * 60) < 30)
+        }
+
         // Mute All for 1 Hour: the live list offers it, and then no agent sends a banner.
         try FileManager.default.removeItem(atPath: f)
         let list = try await hd.run("./agents.sh", bin: bin)
@@ -912,11 +926,11 @@ import Testing
         let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
             .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        #expect(settings == ["app", "notify", "nudge"])
+        #expect(settings == ["app", "notify", "nudge", "mute"])
         for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
         let lib = try #require(files.first { $0.name == "lib.sh" }).text
         let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
-        #expect(actions.count == 8)
+        #expect(actions.count == 7)             // + "Mute for <mute> Min", built from the setting
         for title in actions { #expect(doc.contains("| \(title) |"), "docs/herdr.md doesn't list ⌘K \(title)") }
         let readme = try String(contentsOfFile: root + "/README.md", encoding: .utf8)
         #expect(readme.contains("](docs/herdr.md)"))
@@ -929,7 +943,7 @@ import Testing
         let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
         let loaded = try ConfigLoader.parse(toml)
         #expect(loaded.issues.isEmpty, "\(loaded.issues)")
-        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10"])
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30"])
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.

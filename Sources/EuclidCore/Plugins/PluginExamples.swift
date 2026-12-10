@@ -2383,6 +2383,7 @@ app    = "Ghostty"  # the terminal running herdr, brought to the front on ↵ (e
 notify = "true"     # a notification when an agent starts waiting on you ("false" = badge only);
                     # with terminal-notifier installed, clicking it jumps to the agent
 nudge  = ""         # minutes: one more notification when it is still waiting after that long (empty = never)
+mute   = "30"       # minutes ⌘K Mute silences one agent for (or until it finishes)
 """#
 
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
@@ -2514,6 +2515,9 @@ valid_target() {
 # Muted agents get no banners until the time written next to them (epoch seconds), one line each;
 # "*" mutes them all (Mute All for 1 Hour).
 muted_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
+mute_minutes() { # the mute setting, when it's a whole number of minutes; else 30
+  case ${EUCLID_SETTING_MUTE:-} in ''|*[!0-9]*|0) echo 30 ;; *) echo "$EUCLID_SETTING_MUTE" ;; esac
+}
 muted() { # <pane id, or *>: true while that agent (or every agent) is muted
   f=$(muted_file); [ -f "$f" ] || return 1
   awk -F '\t' -v t="$1" -v now="$(date +%s)" '($1 == t || $1 == "*") && $2 > now { found = 1 } END { exit !found }' "$f"
@@ -2526,7 +2530,7 @@ row() { # rank status target seq status-text name where
   # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
   a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
   m=""; ! muted "$3" || m=muted; ! muted "*" || m="all muted"
-  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}${m:+ · $m}" --arg m "$m" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
+  jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}${m:+ · $m}" --arg m "$m" --arg ml "$(mute_minutes)" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
      suggest: ($st == "blocked"),   # agents waiting on you show on the empty bar
@@ -2536,7 +2540,7 @@ row() { # rank status target seq status-text name where
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
                (if $m == "all muted" then {title: "Unmute All", run: "./mute.sh all off", icon: "bell"}
                 elif $m != "" then {title: "Unmute", run: ("./mute.sh " + $t + " off"), icon: "bell"}
-                else {title: "Mute for 30 Min", run: ("./mute.sh " + $t), icon: "bell.slash"} end),
+                else {title: ("Mute for " + $ml + " Min"), run: ("./mute.sh " + $t), icon: "bell.slash"} end),
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'
 }
 """#
@@ -2649,12 +2653,12 @@ printf '%s\n' "$blocked" | cut -f 1 > "$seen"
 
     static let herdrMute = #"""
 #!/bin/sh
-# ./mute.sh <pane id> [minutes]: no notifications for that agent for a while (default 30); it stays in
+# ./mute.sh <pane id> [minutes]: no notifications for that agent for a while (default: the mute setting, 30); it stays in
 # the list and the badge. ./mute.sh <pane id> off: banners again. ./mute.sh all [minutes]: every agent
 # (default 60), e.g. for a meeting.
 set -eu
 . ./lib.sh
-target=${1:-}; minutes=${2:-30}
+target=${1:-}; minutes=${2:-$(mute_minutes)}
 if [ "$target" = all ]; then target="*"; minutes=${2:-60}; else valid_target "$target"; fi
 f=$(muted_file)
 keep() { [ -f "$f" ] && awk -F '\t' -v t="$target" -v now="$(date +%s)" '$1 != t && $2 > now' "$f" || true; }
