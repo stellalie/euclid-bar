@@ -2522,6 +2522,12 @@ quiet_now() { # true inside the quiet setting's hours ("22-8" wraps past midnigh
     if (f > 23 || t > 24 || f == t) exit 1
     exit !(f < t ? (h >= f && h < t) : (h >= f || h < t)) }'
 }
+muted_until() { # <pane id, or *>: when its mute ends, as HH:MM local time (nothing when it isn't muted)
+  f=$(muted_file); [ -f "$f" ] || return 0
+  at=$(awk -F '\t' -v t="$1" -v now="$(date +%s)" '$1 == t && $2 > now && $2 > m { m = $2 } END { if (m) print m }' "$f")
+  [ -n "$at" ] || return 0
+  date -r "$at" +%H:%M 2>/dev/null || date -d "@$at" +%H:%M 2>/dev/null || true # macOS, else GNU
+}
 mute_minutes() { # the mute setting, when it's a whole number of minutes; else 30
   case ${EUCLID_SETTING_MUTE:-} in ''|*[!0-9]*|0) echo 30 ;; *) echo "$EUCLID_SETTING_MUTE" ;; esac
 }
@@ -2536,7 +2542,10 @@ row() { # rank status target seq status-text name where
   q=""; [ "$2" != blocked ] || q=$(asked "$3" "$4")
   # Waiting on you, or done and unseen: say for how long, so the oldest gets answered first.
   a=""; case $2 in blocked|done) a=$(waited "$3" "$4") ;; esac
-  m=""; ! muted "$3" || m=muted; ! muted "*" || m="all muted"
+  # Muted: say until when ("muted until 14:30"), so you know when banners come back.
+  m=""; u=""
+  if muted "*"; then m="all muted"; u=$(muted_until "*"); elif muted "$3"; then m=muted; u=$(muted_until "$3"); fi
+  m="$m${u:+ until $u}"
   jq -cn --arg st "$2" --arg t "$3" --arg s "$5${a:+ ($a)}${m:+ · $m}" --arg m "$m" --arg ml "$(mute_minutes)" --arg n "$6" --arg w "${7:-}" --arg q "$q" --arg i "$(icon "$2")" '
     {title: $n, subtitle: ([$s, (if $q != "" then $q else $w end)] | map(select(. != "")) | join(" · ")),
      icon: $i, run: (if $st == "blocked" then "./answers.sh " else "./focus.sh " end + $t), id: ("herdr:" + $t), label: "Herdr",
@@ -2545,7 +2554,7 @@ row() { # rank status target seq status-text name where
                {title: "Answer…", run: ("./answers.sh " + $t), icon: "arrowshape.turn.up.left"},
                {title: "Jump to Pane", run: ("./focus.sh " + $t), icon: "arrow.up.right.square"},
                {title: "Why This Status?", run: ("./explain.sh " + $t), icon: "questionmark.circle"},
-               (if $m == "all muted" then {title: "Unmute All", run: "./mute.sh all off", icon: "bell"}
+               (if ($m | startswith("all muted")) then {title: "Unmute All", run: "./mute.sh all off", icon: "bell"}
                 elif $m != "" then {title: "Unmute", run: ("./mute.sh " + $t + " off"), icon: "bell"}
                 else {title: ("Mute for " + $ml + " Min"), run: ("./mute.sh " + $t), icon: "bell.slash"} end),
                {title: "Copy Pane ID", copy: $t, icon: "doc.on.doc"}]}'

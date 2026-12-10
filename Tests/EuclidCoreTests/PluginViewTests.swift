@@ -814,6 +814,9 @@ import Testing
         let rows = try await hd.run("./items.sh", bin: bin).split(separator: "\n").map(String.init)
         let muted = try #require(rows.first { $0.contains(#""id":"herdr:w1:p1""#) })
         #expect(muted.contains("· muted") && muted.contains(#""title":"Unmute""#) && !muted.contains("Mute for 30 Min"))
+        let clock = DateFormatter(); clock.dateFormat = "HH:mm"
+        let ends = [29, 30].map { clock.string(from: Date().addingTimeInterval(Double($0 * 60))) } // either side of a minute
+        #expect(ends.contains { muted.contains("· muted until \($0)") }, "\(muted)")
         let other = try #require(rows.first { $0.contains(#""id":"herdr:w1:p2""#) })
         #expect(other.contains(#""title":"Mute for 30 Min""#) && !other.contains("muted"))
 
@@ -863,6 +866,8 @@ import Testing
         let mutedList = try await hd.run("./agents.sh", bin: bin)
         #expect(mutedList.contains(#""title":"Unmute All""#) && !mutedList.contains("Mute All for 1 Hour"))
         #expect(mutedList.contains("· all muted") && mutedList.contains(#""run":"./mute.sh all off""#))
+        #expect([59, 60].map { clock.string(from: Date().addingTimeInterval(Double($0 * 60))) }
+            .contains { mutedList.contains("· all muted until \($0)") }, "\(mutedList)")
         let before = notified().count
         try waiting([], seq: 5)
         _ = try await hd.run("./badge.sh", bin: bin)
