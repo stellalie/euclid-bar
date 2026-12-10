@@ -917,6 +917,28 @@ import Testing
             _ = try await hd.run("./badge.sh", bin: bin)
             #expect(notified() == before + (quiet ? 0 : 1), "no catch-up pile: quiet = \(setting)")
         }
+
+        // When quiet hours end: one summary banner for everyone still waiting, then back to normal.
+        var night = try install("herdr", settings: ["app": "", "quiet": "\(hour)-\(next == 0 ? 24 : next)"]).plugin
+        let dir = URL(fileURLWithPath: night.directory).deletingLastPathComponent().deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let asleep = Installed(dir: dir, plugin: night)
+        night.settings["quiet"] = ""
+        let awake = Installed(dir: dir, plugin: night)
+        var files: [String] = []
+        for kind in ["notified", "quiet", "since"] {
+            files.append(try await asleep.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-\#(kind)-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin))
+        }
+        defer { for f in files { try? FileManager.default.removeItem(atPath: f) } }
+        try waiting(["w1:p1", "w1:p2"])
+        _ = try await asleep.run("./badge.sh", bin: bin)
+        _ = try await asleep.run("./badge.sh", bin: bin)
+        let before = notified()
+        _ = try await awake.run("./badge.sh", bin: bin)
+        let lines = ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n")
+        #expect(notified() == before + 1 && lines.last == "2 agents waited on you during quiet hours")
+        _ = try await awake.run("./badge.sh", bin: bin)
+        #expect(notified() == before + 1)                                      // once
     }
 
     /// Answer… marks the choice you sent last time the agent asked this same question.

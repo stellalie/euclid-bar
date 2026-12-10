@@ -2622,8 +2622,9 @@ tab=$(printf '\t')
 blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 "\t" $6 }')
 key=$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)
 seen="${TMPDIR:-/tmp}/euclid-herdr-notified-$key"
-# Quiet hours: take note of who waits, so the morning doesn't start with a pile of banners.
-if quiet_now; then printf '%s\n' "$blocked" | cut -f 1 > "$seen"; exit 0; fi
+# Quiet hours: take note of who waits, so the morning doesn't start with a pile of banners (one summary instead).
+quietmark="${TMPDIR:-/tmp}/euclid-herdr-quiet-$key"
+if quiet_now; then printf '%s\n' "$blocked" | cut -f 1 > "$seen"; : > "$quietmark"; exit 0; fi
 # terminal-notifier (brew install terminal-notifier) makes a click jump to the agent; else osascript.
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
 herdr=$(command -v herdr)
@@ -2644,6 +2645,16 @@ APPLESCRIPT
   fi
 }
 # Kept outside the plugin folder, so writing them never looks like an edit to Euclid.
+# Quiet hours just ended: one banner for everyone still waiting; a click jumps to the first.
+if [ -f "$quietmark" ]; then
+  rm -f "$quietmark"
+  first=$(printf '%s\n' "$blocked" | awk -F '\t' 'NF && $1 ~ /^[A-Za-z0-9:_.][A-Za-z0-9:_.-]*$/ { print $1; exit }')
+  n=$(printf '%s\n' "$blocked" | grep -c . || true)
+  if [ -n "$first" ]; then
+    if [ "$n" -eq 1 ]; then notify "$first" "1 agent waited on you during quiet hours"
+    else notify "$first" "$n agents waited on you during quiet hours"; fi
+  fi
+fi
 nudged="${TMPDIR:-/tmp}/euclid-herdr-nudged-$key"
 nudge=${EUCLID_SETTING_NUDGE:-}
 case $nudge in *[!0-9]*|0) nudge="" ;; esac

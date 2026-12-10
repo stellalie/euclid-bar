@@ -65,6 +65,9 @@ mute   = 30         # how long ⌘K Mute silences one agent, in minutes (or unti
 quiet  = "22-8"     # no notifications from 10 pm to 8 am; the badge still counts, with 🔕
 ```
 
+With `quiet` hours set, nothing pings you in those hours; when they end you get one banner instead of a
+pile: "3 agents waited on you during quiet hours". Clicking it jumps to the first one.
+
 ## Agents you start from Euclid
 
 The `handoff` mod (⇧⌘A) and the `claude-sessions` plugin open agents in a new herdr tab while herdr
