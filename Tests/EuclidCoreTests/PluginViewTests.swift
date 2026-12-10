@@ -874,6 +874,46 @@ import Testing
         #expect(try await hd.run("./agents.sh", bin: bin).contains("Mute All for 1 Hour"))
     }
 
+    /// quiet = "22-8": no banners in those hours (and no pile of them after), the badge says 🔕.
+    @Test func herdrQuietHours() async throws {
+        let probe = try install("herdr", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: probe.dir) }
+        let bin = probe.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then printf 'Run tests?\\n  1. Yes\\n'; else cat "$d/agents.json"; fi
+            """)
+        try script(bin, "terminal-notifier", "#!/bin/sh\necho \"$4\" >> \"$(dirname \"$0\")/notified\"\n")
+        func waiting(_ panes: [String]) throws {
+            let agents = panes.map { #"{"pane_id":"\#($0)","name":"claude","agent_status":"blocked","state_change_seq":1}"# }
+            try #"{"result":{"agents":[\#(agents.joined(separator: ","))]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func notified() -> Int {
+            ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n").count
+        }
+        let hour = try #require(Int(try await probe.run("date +%H", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let next = (hour + 1) % 24
+        // "now-next" is quiet; "next-now" wraps round the clock and leaves out only this hour; "", "8", "25-3": never quiet.
+        for (setting, quiet) in [("\(hour)-\(next == 0 ? 24 : next)", true), ("\(next)-\(hour)", false),
+                                 ("", false), ("8", false), ("25-3", false), ("7-7", false)] {
+            let hd = try install("herdr", settings: ["app": "", "quiet": setting])
+            defer { try? FileManager.default.removeItem(at: hd.dir) }
+            let seen = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-notified-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: seen) }
+            try waiting([])
+            _ = try await hd.run("./badge.sh", bin: bin)                     // takes note
+            try waiting(["w1:p1"])
+            let before = notified()
+            let badge = try await hd.run("./badge.sh", bin: bin)
+            #expect(badge == (quiet ? "🔕 1 needs you\n" : "1 needs you\n"), "quiet = \(setting)")
+            #expect(notified() == before + (quiet ? 0 : 1), "quiet = \(setting)")
+            _ = try await hd.run("./badge.sh", bin: bin)
+            #expect(notified() == before + (quiet ? 0 : 1), "no catch-up pile: quiet = \(setting)")
+        }
+    }
+
     /// Answer… marks the choice you sent last time the agent asked this same question.
     @Test func herdrRemembersYourLastAnswer() async throws {
         let hd = try install("herdr", settings: ["app": "", "notify": "false"])
@@ -926,7 +966,7 @@ import Testing
         let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
             .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        #expect(settings == ["app", "notify", "nudge", "mute"])
+        #expect(settings == ["app", "notify", "nudge", "mute", "quiet"])
         for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
         let lib = try #require(files.first { $0.name == "lib.sh" }).text
         let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
@@ -943,7 +983,7 @@ import Testing
         let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
         let loaded = try ConfigLoader.parse(toml)
         #expect(loaded.issues.isEmpty, "\(loaded.issues)")
-        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30"])
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30", "quiet": "22-8"])
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.

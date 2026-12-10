@@ -2384,6 +2384,7 @@ notify = "true"     # a notification when an agent starts waiting on you ("false
                     # with terminal-notifier installed, clicking it jumps to the agent
 nudge  = ""         # minutes: one more notification when it is still waiting after that long (empty = never)
 mute   = "30"       # minutes ⌘K Mute silences one agent for (or until it finishes)
+quiet  = ""         # hours with no notifications, e.g. "22-8" (local time; the badge still counts)
 """#
 
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
@@ -2515,6 +2516,12 @@ valid_target() {
 # Muted agents get no banners until the time written next to them (epoch seconds), one line each;
 # "*" mutes them all (Mute All for 1 Hour).
 muted_file() { echo "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)"; }
+quiet_now() { # true inside the quiet setting's hours ("22-8" wraps past midnight; "" = never)
+  case ${EUCLID_SETTING_QUIET:-} in [0-9]-[0-9]|[0-9]-[0-9][0-9]|[0-9][0-9]-[0-9]|[0-9][0-9]-[0-9][0-9]) ;; *) return 1 ;; esac
+  awk -v q="$EUCLID_SETTING_QUIET" -v h="$(date +%H)" 'BEGIN { split(q, a, "-"); f = a[1] + 0; t = a[2] + 0; h += 0
+    if (f > 23 || t > 24 || f == t) exit 1
+    exit !(f < t ? (h >= f && h < t) : (h >= f || h < t)) }'
+}
 mute_minutes() { # the mute setting, when it's a whole number of minutes; else 30
   case ${EUCLID_SETTING_MUTE:-} in ''|*[!0-9]*|0) echo 30 ;; *) echo "$EUCLID_SETTING_MUTE" ;; esac
 }
@@ -2593,7 +2600,7 @@ exit 0
 list=$(agents 2>/dev/null) || exit 0
 # 🔕 in front while Mute All is on, so you know why no banner comes.
 badge=$(printf '%s\n' "$list" | summary)
-[ -z "$badge" ] || { ! muted "*" || badge="🔕 $badge"; printf '%s\n' "$badge"; }
+[ -z "$badge" ] || { ! { muted "*" || quiet_now; } || badge="🔕 $badge"; printf '%s\n' "$badge"; }
 # Muting one agent lasts until it finishes its task: its next question is new work, so it gets a banner.
 # (Mute All stays on for its hour.)
 finished=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "done" { print $3 }')
@@ -2604,6 +2611,10 @@ fi
 [ "${EUCLID_SETTING_NOTIFY:-true}" = true ] || exit 0
 tab=$(printf '\t')
 blocked=$(printf '%s\n' "$list" | awk -F '\t' '$2 == "blocked" { print $3 "\t" $4 "\t" $6 }')
+key=$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)
+seen="${TMPDIR:-/tmp}/euclid-herdr-notified-$key"
+# Quiet hours: take note of who waits, so the morning doesn't start with a pile of banners.
+if quiet_now; then printf '%s\n' "$blocked" | cut -f 1 > "$seen"; exit 0; fi
 # terminal-notifier (brew install terminal-notifier) makes a click jump to the agent; else osascript.
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
 herdr=$(command -v herdr)
@@ -2624,8 +2635,6 @@ APPLESCRIPT
   fi
 }
 # Kept outside the plugin folder, so writing them never looks like an edit to Euclid.
-key=$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)
-seen="${TMPDIR:-/tmp}/euclid-herdr-notified-$key"
 nudged="${TMPDIR:-/tmp}/euclid-herdr-nudged-$key"
 nudge=${EUCLID_SETTING_NUDGE:-}
 case $nudge in *[!0-9]*|0) nudge="" ;; esac

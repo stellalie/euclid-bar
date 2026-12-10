@@ -62,6 +62,7 @@ app    = "Ghostty"  # the terminal running herdr, brought to the front when you 
 notify = true       # a notification when an agent starts waiting on you, with its question
 nudge  = 10         # one more notification if it's still waiting after 10 minutes (leave it out = never)
 mute   = 30         # how long ⌘K Mute silences one agent, in minutes (or until it finishes)
+quiet  = "22-8"     # no notifications from 10 pm to 8 am; the badge still counts, with 🔕
 ```
 
 ## Agents you start from Euclid
