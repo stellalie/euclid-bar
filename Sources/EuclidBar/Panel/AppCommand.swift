@@ -2,7 +2,7 @@ import EuclidCore
 
 /// Something euclid-bar itself does, found by searching like anything else ("update").
 struct AppCommand: Equatable {
-    enum Kind: String { case checkForUpdates, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, permissions, changeSettingsWithAI, fixSettings }
+    enum Kind: String { case checkForUpdates, whatsNew, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, permissions, changeSettingsWithAI, fixSettings }
     let kind: Kind
     let title: String
     var detail = ""
@@ -50,6 +50,8 @@ struct AppCommand: Equatable {
         let note = enabled ? "Euclid \(version)" : "Local build: updates are off"
         return [
             AppCommand(kind: .checkForUpdates, title: "Check for Updates", detail: note, symbol: "arrow.down.circle"),
+            AppCommand(kind: .whatsNew, title: "What's New in Euclid", detail: "Every build's changes, with pictures · lgtm.ninja/euclid/changelog",
+                       symbol: "sparkles"),
             AppCommand(kind: .toggleAutoInstall, title: "Install Updates Automatically",
                        detail: "[updates] auto_install", symbol: "arrow.triangle.2.circlepath",
                        accessory: settings.autoInstall ? "On" : "Off"),

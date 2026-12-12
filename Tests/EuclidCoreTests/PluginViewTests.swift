@@ -439,7 +439,7 @@ import Testing
         #expect(rows[3].subtitle == "working · /tmp/api")
         #expect(rows[1].run == "./answers.sh w1:p2") // ↵ on one that needs you: its answers
         #expect(rows[2].run == "./focus.sh w2:p1")   // any other: its pane
-        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Copy Pane ID"])
+        #expect(rows[1].actions?.map(\.title) == ["Read Its Screen", "Answer…", "Jump to Pane", "Why This Status?", "Mute for 30 Min", "Copy Pane ID"])
         // Answer…: the choices on the agent's screen, one row each, plus a typed reply.
         let answers = try #require(try await open("./answers.sh w1:p2").view)
         #expect(answers.items.map(\.title) == ["Yes", "Yes, and don't ask again this session", "No, and tell Claude what to do differently",
@@ -462,7 +462,7 @@ import Testing
         let list = try #require(try await open("./agents.sh").view)
         #expect(list.reload == "./agents.sh")
         #expect(list.refreshSeconds == 2)
-        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1"])
+        #expect(list.items.map(\.id) == ["herdr:w1:p2", "herdr:w2:p1", "herdr:w1:p1", "herdr:w2:p2", "herdr:w3:p1", "herdr:mute-all"])
 
         #expect(try await hd.run("./badge.sh", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)
                 == "1 needs you · 1 working · 1 done")
@@ -502,9 +502,9 @@ import Testing
         let bin = hd.dir.appendingPathComponent("bin")
         try script(bin, "herdr", "#!/bin/sh\n[ \"$1 $2\" = 'agent list' ] && cat '\(fixture.path)'\nexit 0\n")
         let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
-        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2"]) // your name, else herdr's display name
-        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔"])
-        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2"])
+        #expect(list.items.map(\.title) == ["reviewer", "pi", "Claude", "w2:p2", "Mute All for 1 Hour"]) // your name, else herdr's display name
+        #expect(list.items.map(\.icon) == ["🔴", "🟢", "🟡", "❔", "bell.slash"])
+        #expect(list.items.map(\.run) == ["./answers.sh w1:p2", "./focus.sh w2:p1", "./focus.sh w1:p1", "./focus.sh w2:p2", "./mute.sh all"])
         #expect(list.items[2].subtitle == "working · Fix login bug · /Users/me/code/api") // its task, then its folder
         #expect(try await hd.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
     }
@@ -621,7 +621,7 @@ import Testing
         var list = try await rows()
         #expect(list.map(\.subtitle) == ["Answer All 2" == list.first?.title ? "Every agent that needs you, in one list" : nil,
                                          "Waiting for approval · Edit app.ts?", "needs you · Edit app.ts?",
-                                         "Thinking hard"].compactMap { $0 })
+                                         "Thinking hard", "No notifications from any agent; they stay listed"].compactMap { $0 })
         _ = try await rows()
         _ = try await rows()
         // w1:p1 (seq 4) read once; w1:p3 reports no seq (an older herdr), so it's read every time.
@@ -667,7 +667,7 @@ import Testing
         try "w1:p1\t2\t\(now - 9000)\nw1:p1\t3\t\(now - 300)\nw1:p2\t8\t\(now - 2400)\n"
             .write(toFile: since, atomically: true, encoding: .utf8)
         let list = try #require(PluginResult.parse(Data(try await hd.run("./agents.sh", bin: bin).utf8)).view)
-        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy"])
+        #expect(list.items.map(\.title) == ["Answer All 3", "old", "new", "unseen", "busy", "Mute All for 1 Hour"])
         #expect(list.items[1].subtitle == "needs you (40 min)")
         _ = try await hd.run("./focus.sh next", bin: bin)
         let calls = try String(contentsOf: bin.appendingPathComponent("calls"), encoding: .utf8)
@@ -779,6 +779,168 @@ import Testing
         }
     }
 
+    /// Mute for 30 Min silences one agent's banners; it stays listed and counted, and Unmute brings them back.
+    @Test func herdrMuteSilencesOneAgent() async throws {
+        let hd = try install("herdr", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: hd.dir) }
+        let bin = hd.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then printf 'Run tests?\\n  1. Yes\\n'; else cat "$d/agents.json"; fi
+            """)
+        try script(bin, "terminal-notifier", "#!/bin/sh\necho \"$4\" >> \"$(dirname \"$0\")/notified\"\n")
+        func waiting(_ panes: [String], seq: Int) throws {
+            let agents = panes.map { #"{"pane_id":"\#($0)","name":"\#($0 == "w1:p1" ? "claude" : "codex")","agent_status":"blocked","state_change_seq":\#(seq)}"# }
+            try #"{"result":{"agents":[\#(agents.joined(separator: ","))]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func notified() -> [String] {
+            ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        var files: [String] = []
+        for kind in ["since", "notified", "muted", "asked"] {
+            files.append(try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-\#(kind)-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin))
+        }
+        defer { for f in files { try? FileManager.default.removeItem(atPath: f) } }
+
+        try waiting([], seq: 1)
+        _ = try await hd.run("./badge.sh", bin: bin)                    // takes note
+        #expect(try await hd.run("./mute.sh w1:p1", bin: bin).contains("Muted for 30 min"))
+        try waiting(["w1:p1", "w1:p2"], seq: 2)
+        #expect(try await hd.run("./badge.sh", bin: bin).contains("2 need"))  // still counted
+        #expect(notified() == ["codex needs you: Run tests?"])           // only the one not muted
+
+        let rows = try await hd.run("./items.sh", bin: bin).split(separator: "\n").map(String.init)
+        let muted = try #require(rows.first { $0.contains(#""id":"herdr:w1:p1""#) })
+        #expect(muted.contains("· muted") && muted.contains(#""title":"Unmute""#) && !muted.contains("Mute for 30 Min"))
+        let clock = DateFormatter(); clock.dateFormat = "HH:mm"
+        let ends = [29, 30].map { clock.string(from: Date().addingTimeInterval(Double($0 * 60))) } // either side of a minute
+        #expect(ends.contains { muted.contains("· muted until \($0)") }, "\(muted)")
+        let other = try #require(rows.first { $0.contains(#""id":"herdr:w1:p2""#) })
+        #expect(other.contains(#""title":"Mute for 30 Min""#) && !other.contains("muted"))
+
+        #expect(try await hd.run("./mute.sh w1:p1 off", bin: bin).contains("back on"))
+        try waiting([], seq: 3)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        try waiting(["w1:p1"], seq: 4)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().last == "claude needs you: Run tests?")        // banners again
+
+        // A mute ends when that agent finishes: its next question gets a banner, well inside the 30 min.
+        _ = try await hd.run("./mute.sh w1:p1", bin: bin)
+        try #"{"result":{"agents":[{"pane_id":"w1:p1","name":"claude","agent_status":"done","state_change_seq":5}]}}"#
+            .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        let banners = notified().count
+        try waiting(["w1:p1"], seq: 6)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        #expect(notified().count == banners + 1 && notified().last == "claude needs you: Run tests?")
+
+        _ = try await hd.run("./mute.sh w1:p1 1", bin: bin)               // expired mutes don't count
+        let f = files[2]
+        try "w1:p1\t\(Int(Date().timeIntervalSince1970) - 5)\n".write(toFile: f, atomically: true, encoding: .utf8)
+        #expect(!(try await hd.run("./items.sh", bin: bin).contains("· muted")))
+        await #expect(throws: (any Error).self) { try await hd.run("./mute.sh 'w1;rm' 5", bin: bin) }
+        await #expect(throws: (any Error).self) { try await hd.run("./mute.sh w1:p1 soon", bin: bin) }
+
+        // The mute setting sets how long, and the ⌘K title says so; nonsense falls back to 30.
+        for (setting, title, minutes) in [("10", "Mute for 10 Min", 10), ("soon", "Mute for 30 Min", 30)] {
+            let custom = try install("herdr", settings: ["app": "", "mute": setting])
+            defer { try? FileManager.default.removeItem(at: custom.dir) }
+            let mutedPath = try await custom.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-muted-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: mutedPath) }
+            try waiting(["w1:p1"], seq: 9)
+            #expect(try await custom.run("./items.sh", bin: bin).contains(#""title":"\#(title)""#))
+            #expect(try await custom.run("./mute.sh w1:p1", bin: bin).contains("Muted for \(minutes) min"))
+            let until = try #require(Int(try String(contentsOfFile: mutedPath, encoding: .utf8).split(separator: "\t")[1]
+                .trimmingCharacters(in: .whitespacesAndNewlines)))
+            #expect(abs(until - Int(Date().timeIntervalSince1970) - minutes * 60) < 30)
+        }
+
+        // Mute All for 1 Hour: the live list offers it, and then no agent sends a banner.
+        try FileManager.default.removeItem(atPath: f)
+        let list = try await hd.run("./agents.sh", bin: bin)
+        #expect(list.contains(#""title":"Mute All for 1 Hour""#) && list.contains(#""run":"./mute.sh all""#))
+        #expect(try await hd.run("./mute.sh all", bin: bin).contains("All agents muted for 60 min"))
+        let mutedList = try await hd.run("./agents.sh", bin: bin)
+        #expect(mutedList.contains(#""title":"Unmute All""#) && !mutedList.contains("Mute All for 1 Hour"))
+        #expect(mutedList.contains("· all muted") && mutedList.contains(#""run":"./mute.sh all off""#))
+        #expect([59, 60].map { clock.string(from: Date().addingTimeInterval(Double($0 * 60))) }
+            .contains { mutedList.contains("· all muted until \($0)") }, "\(mutedList)")
+        let before = notified().count
+        try waiting([], seq: 5)
+        _ = try await hd.run("./badge.sh", bin: bin)
+        try waiting(["w1:p1", "w1:p2"], seq: 6)
+        #expect(try await hd.run("./badge.sh", bin: bin) == "🔕 2 need you\n")  // still counted, and says why it's quiet
+        #expect(notified().count == before)                                   // no banners
+        #expect(try await hd.run("./mute.sh all off", bin: bin).contains("back on"))
+        #expect(try await hd.run("./badge.sh", bin: bin) == "2 need you\n")
+        #expect(try await hd.run("./agents.sh", bin: bin).contains("Mute All for 1 Hour"))
+    }
+
+    /// quiet = "22-8": no banners in those hours (and no pile of them after), the badge says 🔕.
+    @Test func herdrQuietHours() async throws {
+        let probe = try install("herdr", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: probe.dir) }
+        let bin = probe.dir.appendingPathComponent("bin")
+        try script(bin, "herdr", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            if [ "$2" = read ]; then printf 'Run tests?\\n  1. Yes\\n'; else cat "$d/agents.json"; fi
+            """)
+        try script(bin, "terminal-notifier", "#!/bin/sh\necho \"$4\" >> \"$(dirname \"$0\")/notified\"\n")
+        func waiting(_ panes: [String]) throws {
+            let agents = panes.map { #"{"pane_id":"\#($0)","name":"claude","agent_status":"blocked","state_change_seq":1}"# }
+            try #"{"result":{"agents":[\#(agents.joined(separator: ","))]}}"#
+                .write(to: bin.appendingPathComponent("agents.json"), atomically: true, encoding: .utf8)
+        }
+        func notified() -> Int {
+            ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n").count
+        }
+        let hour = try #require(Int(try await probe.run("date +%H", bin: bin).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let next = (hour + 1) % 24
+        // "now-next" is quiet; "next-now" wraps round the clock and leaves out only this hour; "", "8", "25-3": never quiet.
+        for (setting, quiet) in [("\(hour)-\(next == 0 ? 24 : next)", true), ("\(next)-\(hour)", false),
+                                 ("", false), ("8", false), ("25-3", false), ("7-7", false)] {
+            let hd = try install("herdr", settings: ["app": "", "quiet": setting])
+            defer { try? FileManager.default.removeItem(at: hd.dir) }
+            let seen = try await hd.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-notified-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin)
+            defer { try? FileManager.default.removeItem(atPath: seen) }
+            try waiting([])
+            _ = try await hd.run("./badge.sh", bin: bin)                     // takes note
+            try waiting(["w1:p1"])
+            let before = notified()
+            let badge = try await hd.run("./badge.sh", bin: bin)
+            #expect(badge == (quiet ? "🔕 1 needs you\n" : "1 needs you\n"), "quiet = \(setting)")
+            #expect(notified() == before + (quiet ? 0 : 1), "quiet = \(setting)")
+            _ = try await hd.run("./badge.sh", bin: bin)
+            #expect(notified() == before + (quiet ? 0 : 1), "no catch-up pile: quiet = \(setting)")
+        }
+
+        // When quiet hours end: one summary banner for everyone still waiting, then back to normal.
+        var night = try install("herdr", settings: ["app": "", "quiet": "\(hour)-\(next == 0 ? 24 : next)"]).plugin
+        let dir = URL(fileURLWithPath: night.directory).deletingLastPathComponent().deletingLastPathComponent()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let asleep = Installed(dir: dir, plugin: night)
+        night.settings["quiet"] = ""
+        let awake = Installed(dir: dir, plugin: night)
+        var files: [String] = []
+        for kind in ["notified", "quiet", "since"] {
+            files.append(try await asleep.run(#"printf %s "${TMPDIR:-/tmp}/euclid-herdr-\#(kind)-$(printf %s "$PWD" | cksum | cut -d ' ' -f 1)""#, bin: bin))
+        }
+        defer { for f in files { try? FileManager.default.removeItem(atPath: f) } }
+        try waiting(["w1:p1", "w1:p2"])
+        _ = try await asleep.run("./badge.sh", bin: bin)
+        _ = try await asleep.run("./badge.sh", bin: bin)
+        let before = notified()
+        _ = try await awake.run("./badge.sh", bin: bin)
+        let lines = ((try? String(contentsOf: bin.appendingPathComponent("notified"), encoding: .utf8)) ?? "").split(separator: "\n")
+        #expect(notified() == before + 1 && lines.last == "2 agents waited on you during quiet hours")
+        _ = try await awake.run("./badge.sh", bin: bin)
+        #expect(notified() == before + 1)                                      // once
+    }
+
     /// Answer… marks the choice you sent last time the agent asked this same question.
     @Test func herdrRemembersYourLastAnswer() async throws {
         let hd = try install("herdr", settings: ["app": "", "notify": "false"])
@@ -831,11 +993,11 @@ import Testing
         let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
             .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        #expect(settings == ["app", "notify", "nudge"])
+        #expect(settings == ["app", "notify", "nudge", "mute", "quiet"])
         for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
         let lib = try #require(files.first { $0.name == "lib.sh" }).text
         let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
-        #expect(actions.count == 5)
+        #expect(actions.count == 7)             // + "Mute for <mute> Min", built from the setting
         for title in actions { #expect(doc.contains("| \(title) |"), "docs/herdr.md doesn't list ⌘K \(title)") }
         let readme = try String(contentsOfFile: root + "/README.md", encoding: .utf8)
         #expect(readme.contains("](docs/herdr.md)"))
@@ -848,7 +1010,7 @@ import Testing
         let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
         let loaded = try ConfigLoader.parse(toml)
         #expect(loaded.issues.isEmpty, "\(loaded.issues)")
-        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10"])
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30", "quiet": "22-8"])
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.

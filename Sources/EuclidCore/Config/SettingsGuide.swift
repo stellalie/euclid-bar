@@ -21,6 +21,8 @@ public enum SettingsGuide {
 
     /// Where an AI reads what Euclid can do: every feature, setting and plugin.
     public static let docsURL = "https://lgtm.ninja/euclid/docs/"
+    /// Every build's changes, newest first, with screenshots (the What's New command opens it).
+    public static let changelogURL = "https://lgtm.ninja/euclid/changelog/"
     public static let pluginGuideURL = "https://lgtm.ninja/euclid/plugins/AGENTS.md"
 
     /// The rules any AI follows, chat or coding agent.

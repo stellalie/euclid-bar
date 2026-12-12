@@ -44,7 +44,13 @@ What you send goes to the agent as typed text through `herdr agent prompt`; it's
 | Answer… | Its choices, as above |
 | Jump to Pane | Shows its pane in herdr |
 | Why This Status? | herdr's own explanation (`herdr agent explain`) |
+| Mute for 30 Min | No notifications from that agent for 30 minutes (the `mute` setting), or until it finishes its task; it stays in the list and the badge |
+| Unmute | Notifications again (shown instead of Mute while it's muted; its row says "muted until 14:30") |
+| Unmute All | Shown while every agent is muted (see below) |
 | Copy Pane ID | For scripts: `herdr agent read <id>` |
+
+**In a meeting?** The live list (Herdr Agents) ends with **Mute All for 1 Hour**: no banners from any
+agent, while the badge keeps counting (with 🔕 in front). The same row then says **Unmute All**.
 
 ## Settings
 
@@ -55,7 +61,12 @@ In `~/.config/euclid/config.toml`:
 app    = "Ghostty"  # the terminal running herdr, brought to the front when you jump ("" = don't)
 notify = true       # a notification when an agent starts waiting on you, with its question
 nudge  = 10         # one more notification if it's still waiting after 10 minutes (leave it out = never)
+mute   = 30         # how long ⌘K Mute silences one agent, in minutes (or until it finishes)
+quiet  = "22-8"     # no notifications from 10 pm to 8 am; the badge still counts, with 🔕
 ```
+
+With `quiet` hours set, nothing pings you in those hours; when they end you get one banner instead of a
+pile: "3 agents waited on you during quiet hours". Clicking it jumps to the first one.
 
 ## Agents you start from Euclid
 

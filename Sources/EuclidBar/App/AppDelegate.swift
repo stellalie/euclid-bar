@@ -355,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard updater.isEnabled else { NSSound.beep(); return }
             panel.hide()
             checkForUpdates()
+        case .whatsNew:
+            panel.hide()
+            if let url = URL(string: SettingsGuide.changelogURL) { NSWorkspace.shared.open(url) }
         case .toggleAutoInstall:
             toggleAutoInstall()
         case .toggleExpansion:

@@ -25,6 +25,8 @@ import Testing
     @Test func promptAsksFirstAndWantsTheWholeFile() {
         let p = SettingsGuide.prompt(current: current)
         #expect(p.contains(SettingsGuide.docsURL) && p.contains(SettingsGuide.pluginGuideURL))
+        // What's New opens the changelog page on the same site.
+        #expect(SettingsGuide.changelogURL.hasPrefix("https://lgtm.ninja/euclid/") && URL(string: SettingsGuide.changelogURL) != nil)
         #expect(p.contains("Ask me what I'd like"))
         #expect(p.contains("whole config.toml") && p.contains("Edit Config…"))
         #expect(p.contains(current.dropLast()))
