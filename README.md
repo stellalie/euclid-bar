@@ -544,7 +544,7 @@ share = ["clipboard", "notes", "history"]   # the default; [] shares none of the
 
 A plugin is a folder in `~/.config/euclid/plugins/` with a `plugin.toml` and a script in any
 language that prints one JSON object per line. No SDK, no build step: save it and it's live.
-The whole format is open and written down: [the Euclid plugin protocol](docs/plugin-protocol.md).
+The whole format is written down: [the Euclid plugin protocol](docs/plugin-protocol.md).
 
 ```toml
 # ~/.config/euclid/plugins/tokens/plugin.toml

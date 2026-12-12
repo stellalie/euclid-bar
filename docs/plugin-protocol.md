@@ -5,8 +5,8 @@
 Plugins live in `~/.config/euclid/plugins/<id>/`. Their scripts print plain text or JSON, in any language;
 nothing here needs Swift, an SDK or Euclid's source.
 
-The protocol is open. Write plugins for it, share them (`euclid-bar --plugin add <git url>` installs one),
-or build another app that runs them. Euclid keeps a plugin written to this page working.
+Write plugins for it and share them (`euclid-bar --plugin add <git url>` installs one).
+Euclid keeps a plugin written to this page working.
 
 This is the same text Euclid gives a coding agent when it writes a plugin for you, so it's complete by design.
 
