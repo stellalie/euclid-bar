@@ -2364,6 +2364,123 @@ fi
 
     // MARK: - herdr
 
+    // MARK: rex: coding agents in Rex (Superlogical), from the status they report (OSC 7501)
+
+    static let rexManifest = #"""
+name = "Rex"
+description = "Your coding agents in Rex, live: the ones waiting on you first, with what they ask. ↵ jumps to the agent's block. Needs Rex (superlogical.com/rex) and jq."
+
+[source]
+run = "./items.sh"
+refresh_minutes = 1
+
+[badge]                    # e.g. "1 needs you · 2 working"; hidden while no agent reports a status
+run   = "./badge.sh"
+icon  = "person.2.wave.2"
+refresh_minutes = 1
+click = "./focus.sh next"  # jumps to the agent that needs you
+
+[settings]
+app = "Rex"  # brought to the front when you jump to an agent (empty = don't)
+"""#
+
+    /// Shared by the rex scripts. `agents` prints one agent per line, the ones that need you first:
+    /// rank, state, session, block, name, kind, message, all tab-separated. Rex's agents report their own
+    /// state (OSC 7501: idle, working, blocked with kind permission|question|auth, done, error); a block that
+    /// reports nothing isn't an agent and isn't listed.
+    static let rexLib = #"""
+# Sourced by the rex scripts. Commands from Rex's CLI reference: `rex block ls -A --json` (every block in every
+# session) and `rex block call -b <block> program_status` (its status records). Field names are read loosely,
+# since Rex is new: blocks[] or a bare array; block_id or id; label or name; session_id or session.
+command -v rex >/dev/null 2>&1 || { echo "needs rex: superlogical.com/rex" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "needs jq: brew install jq" >&2; exit 1; }
+tab=$(printf '\t')
+
+blocks() { # session, block, label: one block per line
+  out=$(rex block ls -A --json 2>&1) || { echo "Rex isn't running: $(printf '%s\n' "$out" | head -n 1)" >&2; return 1; }
+  printf '%s\n' "$out" | jq -r '(if type == "array" then . else (.blocks // []) end)[]
+    | [(.session_id // .session // "" | tostring), (.block_id // .id // "" | tostring), (.label // .name // "" | tostring)] | @tsv'
+}
+
+agents() {
+  list=$(blocks) || return 1
+  printf '%s\n' "$list" | while IFS="$tab" read -r session block label; do
+    # Ids go into commands and into the bar's run strings: plain ones only.
+    case $block in ''|-*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    case $session in -*|*[!A-Za-z0-9:_.-]*) continue ;; esac
+    rex block call ${session:+-s "$session"} -b "$block" program_status 2>/dev/null | jq -r --arg s "$session" --arg b "$block" --arg l "$label" '
+      (.records // []) | (map(select((.id // "") | tostring | contains("/") | not)) + .)[0] // empty
+      | select(.state != null and .state != "clear")
+      | [(({"blocked": 0, "error": 1, "done": 2, "working": 3, "idle": 4})[.state] // 5), .state, $s, $b,
+         (if $l != "" then $l else (.effective_app // .app // "agent") end), (.kind // ""),
+         ((.msg // "") | gsub("[\t\n\r]+"; " ") | .[0:100])]
+      | map(tostring | if . == "" then "-" else . end) | @tsv' 2>/dev/null || true
+  done | sort -t "$tab" -k1,1n
+}
+
+summary() {
+  awk -F '\t' 'NF { n[$2]++ }
+    END { s = ""; if (n["blocked"]) s = n["blocked"] (n["blocked"] == 1 ? " needs" : " need") " you"
+          if (n["error"]) s = s (s ? " · " : "") n["error"] " failed"
+          if (n["working"]) s = s (s ? " · " : "") n["working"] " working"
+          if (n["done"]) s = s (s ? " · " : "") n["done"] " done"
+          print s }'
+}
+
+row() { # rank state session block name kind message ("-" = none: `read` folds empty tab-separated fields)
+  jq -cn --arg st "$2" --arg s0 "$3" --arg b "$4" --arg n "$5" --arg k0 "$6" --arg m0 "$7" '
+    def none: if . == "-" then "" else . end;
+    ($s0 | none) as $s | ($k0 | none) as $k | ($m0 | none) as $m |
+    {title: $n,
+     subtitle: ([({"blocked": "needs you", "error": "failed", "done": "done", "working": "working", "idle": "idle"})[$st] // $st,
+                 (if $st == "blocked" and $k != "" then {"permission": "asks permission", "question": "has a question",
+                   "auth": "needs a login"}[$k] // $k else "" end), $m] | map(select(. != "")) | join(" · ")),
+     icon: ({"blocked": "🔴", "error": "❌", "done": "🟢", "working": "🟡", "idle": "⚪️"}[$st] // "❔"),
+     run: ("./focus.sh " + $b + (if $s != "" then " " + $s else "" end)), id: ("rex:" + $b), label: "Rex",
+     suggest: ($st == "blocked")}'
+}
+"""#
+
+    static let rexItems = #"""
+#!/bin/sh
+# In search: one row per agent (typing its name finds it), the ones that need you first; on the empty bar,
+# the ones waiting on you.
+set -eu
+. ./lib.sh
+agents | while IFS="$tab" read -r rank st session block name kind msg; do
+  [ -n "$block" ] && row "$rank" "$st" "$session" "$block" "$name" "$kind" "$msg"
+done
+exit 0
+"""#
+
+    static let rexBadge = #"""
+#!/bin/sh
+# The badge: "1 needs you · 2 working". Prints nothing (hidden) while Rex or its agents aren't running.
+. ./lib.sh 2>/dev/null || exit 0
+badge=$(agents 2>/dev/null | summary)
+[ -z "$badge" ] || printf '%s\n' "$badge"
+"""#
+
+    static let rexFocus = #"""
+#!/bin/sh
+# ./focus.sh <block> [session]: show that agent's block in Rex. ./focus.sh next: the agent waiting on you
+# longest (else a failed or done one).
+set -eu
+. ./lib.sh
+block=${1:-}; session=${2:-}
+if [ "$block" = next ]; then
+  first=$(agents | awk -F '\t' '$2 == "blocked" || $2 == "error" || $2 == "done" { print $4 "\t" $3; exit }')
+  [ -n "$first" ] || { echo "No agent needs you" >&2; exit 1; }
+  block=${first%%"$tab"*}; session=${first#*"$tab"}
+  [ "$session" != - ] || session=""
+fi
+case $block in ''|-*|*[!A-Za-z0-9:_.-]*) echo "usage: focus.sh <block id> [session]" >&2; exit 64 ;; esac
+case $session in -*|*[!A-Za-z0-9:_.-]*) echo "usage: focus.sh <block id> [session]" >&2; exit 64 ;; esac
+rex focus ${session:+-s "$session"} "$block"
+app=${EUCLID_SETTING_APP-Rex}
+[ -z "$app" ] || open -a "$app" 2>/dev/null || true
+"""#
+
     static let herdrManifest = #"""
 name = "Herdr"
 description = "Your herdr coding agents, live: the ones waiting on you come first. ↵ answers one that needs you (its own choices, one key each) or jumps to its pane. Needs herdr (brew install herdr) and jq."

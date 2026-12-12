@@ -1011,6 +1011,57 @@ import Testing
         #expect(try String(contentsOf: bin.appendingPathComponent("sent"), encoding: .utf8) == "2\nuse the other file\n1\n")
     }
 
+    /// Rex: agents from the status they report (OSC 7501, read with `rex block call … program_status`), the ones
+    /// that need you first; blocks that report nothing are plain shells and stay out. Output shapes are from Rex's CLI
+    /// reference and community plugins, not yet checked against a real Rex.
+    @Test func rexAgentsNeedYouFirst() async throws {
+        let rx = try install("rex", settings: ["app": ""])
+        defer { try? FileManager.default.removeItem(at: rx.dir) }
+        let bin = rx.dir.appendingPathComponent("bin")
+        try script(bin, "rex", """
+            #!/bin/sh
+            d=$(dirname "$0")
+            case "$1 $2" in
+              "block ls") cat "$d/blocks.json" ;;
+              "block call") for a; do b=$p; p=$a; done; [ "$a" = program_status ] && cat "$d/status-$b.json" 2>/dev/null ;;
+              focus*) shift; printf '%s\\n' "$@" > "$d/focused" ;;
+              *) exit 9 ;;
+            esac
+            """)
+        func put(_ name: String, _ text: String) throws {
+            try text.write(to: bin.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        try put("blocks.json", #"""
+            {"blocks":[{"block_id":"a1f3","label":"api","session_id":"work"},{"block_id":"b2c4","label":"","session_id":"work"},
+                       {"block_id":"c3d5","label":"zsh","session_id":"work"},{"block_id":"d4e6","label":"docs","session_id":"side"},
+                       {"block_id":"$(touch /tmp/rexpwn)","label":"evil"}]}
+            """#)
+        try put("status-a1f3.json", #"{"records":[{"id":"build/test","state":"working"},{"id":"claude","state":"working","app":"claude","msg":"Editing app.ts"}]}"#)
+        try put("status-b2c4.json", #"{"records":[{"state":"blocked","kind":"permission","app":"codex","effective_app":"codex","msg":"Run\tnpm test?"}]}"#)
+        try put("status-c3d5.json", #"{"records":[]}"#)
+        try put("status-d4e6.json", #"{"records":[{"state":"done","app":"claude"}]}"#)
+
+        let rows = try await rx.run("./items.sh", bin: bin).split(separator: "\n")
+            .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        #expect(rows.map { $0["title"] as? String } == ["codex", "docs", "api"])  // needs you, done, working; no plain shell
+        #expect(rows[0]["subtitle"] as? String == "needs you · asks permission · Run npm test?")
+        #expect(rows[0]["run"] as? String == "./focus.sh b2c4 work")
+        #expect(rows[0]["suggest"] as? Bool == true && rows[2]["suggest"] as? Bool == false)
+        #expect(rows[2]["subtitle"] as? String == "working · Editing app.ts")  // the agent's own record, not a sub-task's
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/rexpwn"))
+
+        #expect(try await rx.run("./badge.sh", bin: bin) == "1 needs you · 1 working · 1 done\n")
+        _ = try await rx.run("./focus.sh next", bin: bin)
+        #expect(try String(contentsOf: bin.appendingPathComponent("focused"), encoding: .utf8) == "-s\nwork\nb2c4\n")
+        _ = try await rx.run("./focus.sh d4e6 side", bin: bin)
+        #expect(try String(contentsOf: bin.appendingPathComponent("focused"), encoding: .utf8) == "-s\nside\nd4e6\n")
+        await #expect(throws: PluginRunner.Failure.self) { _ = try await rx.run("./focus.sh '$(id)'", bin: bin) }
+
+        // Rex not running: the badge hides, search shows nothing.
+        try script(bin, "rex", "#!/bin/sh\necho 'server unreachable' >&2; exit 4\n")
+        #expect(try await rx.run("./badge.sh", bin: bin) == "")
+    }
+
     /// docs/herdr.md stays true: it names every setting and every ⌘K action the plugin has.
     @Test func herdrHowToCoversTheRealPlugin() throws {
         let root = #filePath.components(separatedBy: "/Tests/")[0]

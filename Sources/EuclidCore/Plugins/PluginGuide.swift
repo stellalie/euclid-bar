@@ -48,6 +48,8 @@ public enum PluginGuide {
                   ("agents.sh", herdrAgents, true), ("badge.sh", herdrBadge, true), ("focus.sh", herdrFocus, true),
                   ("explain.sh", herdrExplain, true), ("read.sh", herdrRead, true),
                   ("reply.sh", herdrReply, true), ("answers.sh", herdrAnswers, true), ("mute.sh", herdrMute, true)],
+        "rex": [("plugin.toml", rexManifest, false), ("lib.sh", rexLib, false), ("items.sh", rexItems, true),
+                ("badge.sh", rexBadge, true), ("focus.sh", rexFocus, true)],
         "claude-sessions": [("plugin.toml", claudeSessionsManifest, false), ("items.sh", claudeSessionsItems, true),
                             ("resume.sh", claudeSessionsResume, true)],
     ]
