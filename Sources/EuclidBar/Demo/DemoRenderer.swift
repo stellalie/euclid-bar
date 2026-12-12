@@ -84,7 +84,7 @@ enum DemoRenderer {
         }
 
         // 1. Summon: the empty bar already has your sources, picks and clipboard.
-        shot("⌥Space, over any app. Opens in 9 ms", 1.8, key: "⌥ Space")
+        shot("⌥Space, over any app, in about 30 ms", 1.8, key: "⌥ Space")
 
         // 2. Apps by initials.
         type("am", caption: "Apps by their initials: am → Activity Monitor")
@@ -105,7 +105,7 @@ enum DemoRenderer {
         vc.demoSelect(row: vc.demoRowCount - 1) // scroll down to the notes and files
         shot(everything, 1.4, key: "↓")
         vc.demoSelect(row: 0)
-        shot("The footer times every search: 1.4 ms worst case over 10,000 items", 2.0)
+        shot("The footer times every search: 1.5 ms worst case over 10,000 items", 2.0)
 
         // 4. Preview as you arrow.
         vc.demoMove(by: 1)
@@ -489,7 +489,7 @@ enum DemoRenderer {
         centered("Meet Euclid", .systemFont(ofSize: 60, weight: .bold), .white, y: 355)
         centered("Search anything on your Mac. Fast, light, one config file.", .systemFont(ofSize: 25, weight: .medium),
                  NSColor.white.withAlphaComponent(0.92), y: 305)
-        centered("⚡ 1.4 ms search   ·   🪶 54 MB at idle   ·   🧩 plugins in any language",
+        centered("⚡ 1.5 ms search   ·   🪶 60 MB at idle   ·   🧩 plugins in any language",
                  .systemFont(ofSize: 20, weight: .regular), NSColor.white.withAlphaComponent(0.88), y: 235)
         centered("Your Raycast scripts run as they are · bring your own AI · no account, no subscription",
                  .systemFont(ofSize: 17, weight: .regular), NSColor.white.withAlphaComponent(0.72), y: 195)
