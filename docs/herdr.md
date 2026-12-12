@@ -72,4 +72,16 @@ pile: "3 agents waited on you during quiet hours". Clicking it jumps to the firs
 
 The `handoff` mod (⇧⌘A) and the `claude-sessions` plugin open agents in a new herdr tab while herdr
 runs, named after what you handed off, so they show up here too. `herdr-run tab|split|split-down <command>`
-does the same from your own actions.
+does the same from your own actions. In `~/.config/euclid/config.toml`:
+
+```toml
+[[action]]                                   # type a task, ⌘1: Claude starts on it in a new herdr tab
+name = "Claude in a new herdr tab"
+run  = 'herdr-run tab claude "$1"'
+
+[[action]]                                   # ⌘2: pi beside the pane you're in
+name = "pi in a herdr split"
+run  = 'herdr-run split pi "$1"'
+```
+
+They appear in Herdr Agents as soon as they start, and ping you like any other agent.
