@@ -139,6 +139,30 @@ import Testing
     }
 }
 
+@Suite struct WhatsNewTipTests {
+    @Test func showsForAFewOpensAfterARelease() {
+        #expect(WhatsNewTip.next(current: "1.6.0", seen: nil, shown: 0).tip == nil)          // fresh install: no
+        #expect(WhatsNewTip.next(current: "1.6.0", seen: nil, shown: 0).seen == "1.6.0")
+        var state = (seen: "1.6.0", shown: 0), shown = 0
+        while let tip = WhatsNewTip.next(current: "1.7.0", seen: state.seen, shown: state.shown).tip {
+            #expect(tip.text == "Euclid 1.7.0 is here · type" && tip.examples == ["what's new"])
+            let n = WhatsNewTip.next(current: "1.7.0", seen: state.seen, shown: state.shown)
+            state = (n.seen, n.shown); shown += 1
+            #expect(shown <= WhatsNewTip.opens)
+        }
+        #expect(shown == WhatsNewTip.opens)                                                  // then the usual tips
+        let after = WhatsNewTip.next(current: "1.7.0", seen: state.seen, shown: state.shown)
+        #expect(after.seen == "1.7.0" && after.shown == 0)
+        #expect(WhatsNewTip.next(current: "1.7.0", seen: "1.7.0", shown: 0).tip == nil)
+    }
+
+    @Test func devBuildsOfTheSameReleaseDontCount() {
+        #expect(WhatsNewTip.release("1.6.0-dev.223") == "1.6.0" && WhatsNewTip.release("dev") == "dev")
+        #expect(WhatsNewTip.next(current: "1.6.0-dev.223", seen: "1.6.0-dev.222", shown: 0).tip == nil)
+        #expect(WhatsNewTip.next(current: "1.7.0-dev.1", seen: "1.6.0-dev.223", shown: 0).tip?.text == "Euclid 1.7.0 is here · type")
+    }
+}
+
 @Suite struct TipsAndCheatSheetTests {
     @Test func tipsRotateAndRetire() {
         let first = Tips.pick(opens: 0, used: [])

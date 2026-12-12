@@ -135,6 +135,27 @@ public enum Tips {
     }
 }
 
+/// After an update, the footer says so for a few opens ("Euclid 1.7.0 is here · type what's new"),
+/// pointing at the What's New command. Only a new release counts: dev builds of the same version
+/// ("1.6.0-dev.223" after "1.6.0-dev.222") don't, and a fresh install doesn't either.
+public enum WhatsNewTip {
+    /// How many opens it shows for before the usual tips come back.
+    public static let opens = 5
+
+    /// The release part of a version: "1.6.0-dev.223" → "1.6.0".
+    public static func release(_ version: String) -> String {
+        String(version.split(separator: "-", maxSplits: 1).first ?? Substring(version))
+    }
+
+    /// For this open: the tip to show (nil = the usual tips), and what to remember for the next one.
+    /// `seen` is the version last remembered (nil on a fresh install); `shown` counts opens that showed it.
+    public static func next(current: String, seen: String?, shown: Int) -> (tip: Tip?, seen: String, shown: Int) {
+        guard let seen, release(seen) != release(current) else { return (nil, current, 0) }
+        guard shown < opens else { return (nil, current, 0) }
+        return (Tip(feature: "whats-new", text: "Euclid \(release(current)) is here · type", examples: ["what's new"]), seen, shown + 1)
+    }
+}
+
 /// ⌘/: every key, source, prefix and keyword in one list, built from config so it's always current.
 public enum CheatSheet {
     public static let keys: [(String, String)] = [

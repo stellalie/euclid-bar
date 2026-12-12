@@ -444,6 +444,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private static let tipOpensKey = "tipOpens"
     private static let usedFeaturesKey = "usedFeatures"
+    private static let seenVersionKey = "seenVersion", whatsNewShownKey = "whatsNewShown"
 
     func show() {
         let start = ContinuousClock.now
@@ -456,7 +457,14 @@ final class PanelController: NSObject, NSWindowDelegate {
         contentSearch.syncNotesIfStale()
         let opens = UserDefaults.standard.integer(forKey: PanelController.tipOpensKey)
         UserDefaults.standard.set(opens + 1, forKey: PanelController.tipOpensKey)
-        content.tip = Tips.pick(opens: opens, used: Set(UserDefaults.standard.stringArray(forKey: PanelController.usedFeaturesKey) ?? []))
+        // Just updated: point at What's New for a few opens, then back to the usual tips.
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let whatsNew = WhatsNewTip.next(current: version, seen: UserDefaults.standard.string(forKey: PanelController.seenVersionKey),
+                                        shown: UserDefaults.standard.integer(forKey: PanelController.whatsNewShownKey))
+        UserDefaults.standard.set(whatsNew.seen, forKey: PanelController.seenVersionKey)
+        UserDefaults.standard.set(whatsNew.shown, forKey: PanelController.whatsNewShownKey)
+        content.tip = whatsNew.tip
+            ?? Tips.pick(opens: opens, used: Set(UserDefaults.standard.stringArray(forKey: PanelController.usedFeaturesKey) ?? []))
         content.prepareForShow() // sizes the panel for its first results
         if let message = nextNotice {
             content.notice = message
