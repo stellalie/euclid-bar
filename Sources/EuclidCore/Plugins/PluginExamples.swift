@@ -2385,6 +2385,8 @@ notify = "true"     # a notification when an agent starts waiting on you ("false
 nudge  = ""         # minutes: one more notification when it is still waiting after that long (empty = never)
 mute   = "30"       # minutes ⌘K Mute silences one agent for (or until it finishes)
 quiet  = ""         # hours with no notifications, e.g. "22-8" (local time; the badge still counts)
+sound  = ""         # a sound per agent, e.g. "claude=Glass, codex=Ping, *=Pop", or one for all: "Glass"
+                    # (names from /System/Library/Sounds; empty = the system default)
 """#
 
     /// Shared by every herdr script: `agents` prints one agent per line, the ones that need you first:
@@ -2629,17 +2631,37 @@ if quiet_now; then printf '%s\n' "$blocked" | cut -f 1 > "$seen"; : > "$quietmar
 notifier=$(command -v terminal-notifier 2>/dev/null || true)
 herdr=$(command -v herdr)
 app=${EUCLID_SETTING_APP-Ghostty}
-notify() { # <pane id> <message>
+# The sound setting for one agent: "claude=Glass, codex=Ping, *=Pop" (case doesn't matter), or a bare "Glass" for
+# all. Prints nothing for the system default; a name with anything but letters, digits, space, - or _ is ignored.
+sound_for() { # <agent name>
+  printf '%s\n' "${EUCLID_SETTING_SOUND:-}" | awk -F ',' -v n="$1" '
+    { for (i = 1; i <= NF; i++) {
+        f = $i; gsub(/^[ \t]+|[ \t]+$/, "", f); if (f == "") continue
+        p = index(f, "="); if (p == 0) { any = f; continue }
+        k = substr(f, 1, p - 1); v = substr(f, p + 1); gsub(/[ \t]+$/, "", k); gsub(/^[ \t]+/, "", v)
+        if (tolower(k) == tolower(n)) { hit = v; found = 1 } else if (k == "*") any = v } }
+    END { print (found ? hit : any) }' | awk '/^[A-Za-z0-9 _-]+$/'
+}
+notify() { # <pane id> <message> [agent name]
+  snd=$(sound_for "${3:-*}")
   if [ -n "$notifier" ]; then
     # A click jumps to the agent. The target is a plain id (checked by the caller); the app is quoted.
     jump="'$herdr' agent focus '$1'"
     case $app in *"'"*) ;; ?*) jump="$jump && open -a '$app'" ;; esac
-    "$notifier" -title Herdr -message "$2" -group "herdr-$1" -execute "$jump" >/dev/null 2>&1 || true
+    if [ -n "$snd" ]; then
+      "$notifier" -title Herdr -message "$2" -group "herdr-$1" -execute "$jump" -sound "$snd" >/dev/null 2>&1 || true
+    else
+      "$notifier" -title Herdr -message "$2" -group "herdr-$1" -execute "$jump" >/dev/null 2>&1 || true
+    fi
   else
-    # The message is an argument, never part of the script text.
-    osascript - "Herdr" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+    # The message and sound are arguments, never part of the script text.
+    osascript - "Herdr" "$2" "$snd" >/dev/null 2>&1 <<'APPLESCRIPT' || true
 on run argv
-  display notification (item 2 of argv) with title (item 1 of argv)
+  if item 3 of argv is "" then
+    display notification (item 2 of argv) with title (item 1 of argv)
+  else
+    display notification (item 2 of argv) with title (item 1 of argv) sound name (item 3 of argv)
+  end if
 end run
 APPLESCRIPT
   fi
@@ -2667,13 +2689,13 @@ if [ -f "$seen" ]; then
     if ! grep -qxF "$target" "$seen"; then
       # Its question in the banner, so you can tell an approval from a crash without switching.
       asks=$(question "$target")
-      notify "$target" "$name needs you${asks:+: $asks}"
+      notify "$target" "$name needs you${asks:+: $asks}" "$name"
     elif [ -n "$nudge" ] && ! grep -qxF "$target$tab$seq" "$nudged"; then
       # Still waiting after `nudge` minutes in this same state: once more, then not again until it waits anew.
       [ -n "$age" ] && [ "$age" -ge $(( nudge * 60 )) ] || continue
       printf '%s\t%s\n' "$target" "$seq" >> "$nudged"
       asks=$(asked "$target" "$seq")
-      notify "$target" "$name still needs you ($(waited "$target" "$seq"))${asks:+: $asks}"
+      notify "$target" "$name still needs you ($(waited "$target" "$seq"))${asks:+: $asks}" "$name"
     fi
   done
 fi

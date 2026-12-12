@@ -581,12 +581,39 @@ import Testing
         #expect(asked.last.map { $0.count == "pi needs you: ".count + 100 } == true)
         #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
 
+        // sound: one per agent, matched on its name (any case), `*` for the rest; no flag when unset; odd names ignored.
+        func sounds(_ setting: String, _ list: [(String, String)]) async throws -> [String] {
+            let sh = try install("herdr", settings: ["app": "", "sound": setting])
+            defer { try? FileManager.default.removeItem(at: sh.dir) }
+            try agents([])
+            _ = try await sh.run("./badge.sh", bin: bin)
+            var out: [String] = []
+            for (pane, name) in list {
+                try agents([(pane, name, "blocked")])
+                _ = try await sh.run("./badge.sh", bin: bin)
+                let args = try String(contentsOf: bin.appendingPathComponent("clicked"), encoding: .utf8)
+                    .split(separator: "\n").map(String.init)
+                out.append(args.firstIndex(of: "-sound").map { args[$0 + 1] } ?? "-")
+                try agents([])
+                _ = try await sh.run("./badge.sh", bin: bin)
+            }
+            return out
+        }
+        #expect(try await sounds("claude=Glass, Codex = Ping ,*=Pop", [("s:1", "claude"), ("s:2", "codex"), ("s:3", "pi")])
+                == ["Glass", "Ping", "Pop"])
+        #expect(try await sounds("claude=Glass", [("s:4", "claude"), ("s:5", "pi")]) == ["Glass", "-"])
+        #expect(try await sounds("Submarine", [("s:6", "pi")]) == ["Submarine"])
+        #expect(try await sounds("pi=$(touch /tmp/pwned)", [("s:7", "pi")]) == ["-"])
+        #expect(try await sounds("", [("s:8", "pi")]) == ["-"])
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/pwned"))
+        let before = notified().count
+
         let quiet = try install("herdr", settings: ["app": "", "notify": "false"])
         defer { try? FileManager.default.removeItem(at: quiet.dir) }
         _ = try await quiet.run("./badge.sh", bin: bin)
         try agents([("w1:p3", "pi", "blocked")])
         _ = try await quiet.run("./badge.sh", bin: bin)
-        #expect(notified().count == 5)
+        #expect(notified().count == before)
     }
 
     /// herdr's own state label wins over ours; a waiting agent's screen is read once per state, not every refresh.
@@ -993,7 +1020,7 @@ import Testing
         let settings = manifest.components(separatedBy: "[settings]")[1].split(separator: "\n")
             .compactMap { $0.split(separator: "=").first.map { $0.trimmingCharacters(in: .whitespaces) } }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        #expect(settings == ["app", "notify", "nudge", "mute", "quiet"])
+        #expect(settings == ["app", "notify", "nudge", "mute", "quiet", "sound"])
         for key in settings { #expect(doc.contains("\n\(key) "), "docs/herdr.md doesn't show the \(key) setting") }
         let lib = try #require(files.first { $0.name == "lib.sh" }).text
         let actions = lib.matches(of: /title: "([^"]+)", (run|copy):/).map { String($0.1) }
@@ -1010,7 +1037,8 @@ import Testing
         let toml = try #require(doc.components(separatedBy: "```toml\n").dropFirst().first?.components(separatedBy: "```").first)
         let loaded = try ConfigLoader.parse(toml)
         #expect(loaded.issues.isEmpty, "\(loaded.issues)")
-        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30", "quiet": "22-8"])
+        #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30", "quiet": "22-8",
+                                                               "sound": "claude=Glass, codex=Ping, *=Pop"])
         // Every other example on the page loads too, and its actions call herdr-run the way it takes them.
         for block in doc.components(separatedBy: "```toml\n").dropFirst().dropFirst() {
             let example = try ConfigLoader.parse(try #require(block.components(separatedBy: "```").first))

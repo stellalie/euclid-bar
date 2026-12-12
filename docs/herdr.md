@@ -63,10 +63,15 @@ notify = true       # a notification when an agent starts waiting on you, with i
 nudge  = 10         # one more notification if it's still waiting after 10 minutes (leave it out = never)
 mute   = 30         # how long ⌘K Mute silences one agent, in minutes (or until it finishes)
 quiet  = "22-8"     # no notifications from 10 pm to 8 am; the badge still counts, with 🔕
+sound  = "claude=Glass, codex=Ping, *=Pop"  # know who's asking without looking
 ```
 
 With `quiet` hours set, nothing pings you in those hours; when they end you get one banner instead of a
 pile: "3 agents waited on you during quiet hours". Clicking it jumps to the first one.
+
+`sound` gives each agent its own sound, matched on its name in the list; `*` covers the rest, and a single
+name (`sound = "Glass"`) is for every agent. Sounds are the ones in `/System/Library/Sounds`: Basso, Blow,
+Bottle, Frog, Funk, Glass, Hero, Morse, Ping, Pop, Purr, Sosumi, Submarine, Tink.
 
 ## Agents you start from Euclid
 
