@@ -2,13 +2,21 @@ import EuclidCore
 
 /// Something euclid-bar itself does, found by searching like anything else ("update").
 struct AppCommand: Equatable {
-    enum Kind: String { case checkForUpdates, whatsNew, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, permissions, changeSettingsWithAI, fixSettings }
+    enum Kind: String { case checkForUpdates, whatsNew, setUp, toggleBeta, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, permissions, changeSettingsWithAI, fixSettings }
     let kind: Kind
     let title: String
     var detail = ""
     let symbol: String
     /// Right-hand label: "On"/"Off" for a toggle.
     var accessory = ""
+    /// For `.setUp`: the `SetupSuggestion` id ("rex", "skill").
+    var setup = ""
+
+    /// Something that fits a tool on this Mac ("Add the Rex Plugin"), until it's set up.
+    static func setUp(_ s: SetupSuggestion) -> AppCommand {
+        AppCommand(kind: .setUp, title: s.title, detail: s.detail,
+                   symbol: s.id == "skill" ? "graduationcap" : "puzzlepiece.extension", setup: s.id)
+    }
 
     /// Vibe-coded settings: a prompt for any AI chat, whose reply you paste in Edit Config.
     /// `problems`: the config has issues (adds Fix).
@@ -52,6 +60,8 @@ struct AppCommand: Equatable {
             AppCommand(kind: .checkForUpdates, title: "Check for Updates", detail: note, symbol: "arrow.down.circle"),
             AppCommand(kind: .whatsNew, title: "What's New in Euclid", detail: "Every build's changes, with pictures · lgtm.ninja/euclid/changelog",
                        symbol: "sparkles"),
+            AppCommand(kind: .toggleBeta, title: "Join the Euclid Beta", detail: "\(BetaCommand.pitch) · [updates] channel",
+                       symbol: "flask", accessory: settings.channel == .dev ? "On" : "Off"),
             AppCommand(kind: .toggleAutoInstall, title: "Install Updates Automatically",
                        detail: "[updates] auto_install", symbol: "arrow.triangle.2.circlepath",
                        accessory: settings.autoInstall ? "On" : "Off"),

@@ -48,6 +48,8 @@ public enum PluginGuide {
                   ("agents.sh", herdrAgents, true), ("badge.sh", herdrBadge, true), ("focus.sh", herdrFocus, true),
                   ("explain.sh", herdrExplain, true), ("read.sh", herdrRead, true),
                   ("reply.sh", herdrReply, true), ("answers.sh", herdrAnswers, true), ("mute.sh", herdrMute, true)],
+        "rex": [("plugin.toml", rexManifest, false), ("lib.sh", rexLib, false), ("items.sh", rexItems, true),
+                ("badge.sh", rexBadge, true), ("focus.sh", rexFocus, true)],
         "claude-sessions": [("plugin.toml", claudeSessionsManifest, false), ("items.sh", claudeSessionsItems, true),
                             ("resume.sh", claudeSessionsResume, true)],
     ]
@@ -717,6 +719,28 @@ end run
 APPLESCRIPT
 fi
 """#
+
+    /// `docs/plugin-protocol.md`: the same format as `guide`, published as a protocol (a test keeps the file in step).
+    public static var protocolDoc: String {
+        let body = guide.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().joined()
+            .trimmingCharacters(in: .newlines).replacingOccurrences(of: "# Euclid plugins\n", with: "", options: .anchored).trimmingCharacters(in: .newlines)
+        return """
+            # The Euclid plugin protocol
+
+            <!-- Generated from PluginGuide.guide in Sources/EuclidCore/Plugins/PluginGuide.swift; a test checks they match. -->
+
+            Plugins live in `~/.config/euclid/plugins/<id>/`. Their scripts print plain text or JSON, in any language;
+            nothing here needs Swift, an SDK or Euclid's source.
+
+            Write plugins for it and share them (`euclid-bar --plugin add <git url>` installs one).
+            Euclid keeps a plugin written to this page working.
+
+            This is the same text Euclid gives a coding agent when it writes a plugin for you, so it's complete by design.
+
+            \(body)
+
+            """
+    }
 
     public static let guide = marker + "\n" + #"""
 # Euclid plugins

@@ -33,6 +33,8 @@ final class PanelController: NSObject, NSWindowDelegate {
     var reminder: (() -> String?)?
     /// Shown in the footer the next time the panel opens, once (the first-launch welcome, or that ↵ only copied).
     var nextNotice: String?
+    /// "You use Rex · type rex": shown every other open (the usual tips in between) until it's set up.
+    var setupTip: Tip?
     nonisolated static let copiedOnlyNotice = "Copied: ⌘V pastes it. For ↵ to paste, allow Euclid in Accessibility (search “permissions”)."
     /// "412 opens on 21 days · 120 apps, 38 actions" for the last 30 days, or nil before any use.
     /// Shown after the search speed while unregistered.
@@ -464,6 +466,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         UserDefaults.standard.set(whatsNew.seen, forKey: PanelController.seenVersionKey)
         UserDefaults.standard.set(whatsNew.shown, forKey: PanelController.whatsNewShownKey)
         content.tip = whatsNew.tip
+            ?? (opens % 2 == 0 ? setupTip : nil)
             ?? Tips.pick(opens: opens, used: Set(UserDefaults.standard.stringArray(forKey: PanelController.usedFeaturesKey) ?? []))
         content.prepareForShow() // sizes the panel for its first results
         if let message = nextNotice {

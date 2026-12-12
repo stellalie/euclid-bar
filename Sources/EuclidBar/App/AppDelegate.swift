@@ -165,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + (LoginItem.isAvailable ? [.openAtLogin(enabled: LoginItem.isEnabled(default: settings.openAtLogin))] : [])
             + [.diagnostics(crashReports: settings.crashReports, usagePing: settings.usagePing)]
             + AppCommand.settingsWithAI(problems: config.loadError != nil || !config.current.issues.isEmpty)
+            + setupSuggestions().map(AppCommand.setUp)
+        panel.setupTip = setupSuggestions().first?.tip
         openAtLoginItem.state = LoginItem.isEnabled(default: settings.openAtLogin) ? .on : .off
         openAtLoginItem.isEnabled = LoginItem.isAvailable
         panel.licenceNote = licensing.status == .unregistered ? "Unregistered" : ""
@@ -293,6 +295,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let u = url.url { NSWorkspace.shared.open(u) }
     }
 
+    /// What fits the tools on this Mac and isn't set up yet (`SetupSuggestions`).
+    private func setupSuggestions() -> [SetupSuggestion] {
+        let installed = (try? FileManager.default.contentsOfDirectory(atPath: config.paths.pluginsDirectory.path)) ?? []
+        return SetupSuggestions.find(home: FileManager.default.homeDirectoryForCurrentUser.path, installedPlugins: Set(installed))
+    }
+
+    /// ↵ on "Add the Rex Plugin" or "Teach Claude Code Your Euclid": does it, then says what to try.
+    private func setUp(_ id: String) {
+        var done = ""
+        if id == "skill" {
+            let cli = Bundle.main.executablePath ?? "/Applications/Euclid.app/Contents/MacOS/euclid-bar"
+            let r = SkillSetup.install(home: FileManager.default.homeDirectoryForCurrentUser, cli: cli,
+                                       configDirectory: ProjectScanner.abbreviate(config.paths.configDirectory.path))
+            if r.status != 0 { return showSetUpProblem(r.output) }
+            done = "Your coding agent knows Euclid now: ask it to \"change my Euclid hotkey\""
+        } else {
+            do { _ = try PluginGuide.installExample(id, in: config.paths.pluginsDirectory) } catch {
+                return showSetUpProblem("\(error)")
+            }
+            done = "Added the \(id) plugin · type \(id)"
+            config.reload()
+        }
+        updateLicence() // the offer goes away
+        panel.nextNotice = done
+        panel.show()
+    }
+
+    private func showSetUpProblem(_ problem: String) {
+        let alert = NSAlert()
+        alert.messageText = "Couldn't set that up"
+        alert.informativeText = problem
+        NSApp.activate()
+        alert.runModal()
+    }
+
+    /// Joins or leaves the dev channel (`BetaCommand`): config.toml is edited, the reload switches the feed.
+    private func toggleBeta() {
+        let updates = config.current.config.updates
+        guard let problem = config.edit(text: { text in
+            BetaCommand.run([updates.channel == .dev ? "off" : "on"], configText: text, current: updates).newText
+        }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn't change the beta"
+        alert.informativeText = problem
+        NSApp.activate()
+        alert.runModal()
+    }
+
     /// Flips `[updates] auto_install` in config.toml; the reload applies it everywhere.
     @objc private func toggleAutoInstall() {
         let updates = config.current.config.updates
@@ -358,6 +408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .whatsNew:
             panel.hide()
             if let url = URL(string: SettingsGuide.changelogURL) { NSWorkspace.shared.open(url) }
+        case .setUp:
+            panel.hide()
+            setUp(command.setup)
+        case .toggleBeta:
+            toggleBeta()
         case .toggleAutoInstall:
             toggleAutoInstall()
         case .toggleExpansion:

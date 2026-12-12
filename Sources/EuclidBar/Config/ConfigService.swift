@@ -92,6 +92,11 @@ final class ConfigService {
         edit(key, in: table) { ConfigEditor.set(key, to: value, in: table, text: $0) }
     }
 
+    /// Any edit of config.toml's text (e.g. `BetaCommand`'s, which may set two keys); nil from `change` = couldn't.
+    func edit(text change: (String) -> String?) -> String? {
+        edit("channel", in: "updates", change)
+    }
+
     private func edit(_ key: String, in table: String, _ change: (String) -> String?) -> String? {
         let file = paths.configFile
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return "can't read \(file.path)" }

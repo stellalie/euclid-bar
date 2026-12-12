@@ -223,3 +223,48 @@ extension CheatSheet {
                     pluginKeys: c.plugins.flatMap { p in p.keys.map { (key: $0.key.symbols, name: $0.name) } })
     }
 }
+
+/// Euclid notices the tools on this Mac and offers what fits them: "You use Rex · type rex" in the footer, and
+/// "Add the Rex Plugin" when you search. Each offer goes away once it's set up, so nothing nags for long.
+public struct SetupSuggestion: Equatable, Sendable {
+    /// A plugin example name ("rex"), or "skill" for `SkillSetup`.
+    public let id: String
+    public let title: String
+    public let detail: String
+    /// The footer tip: "You use Rex · type" `rex`.
+    public let tip: Tip
+}
+
+public enum SetupSuggestions {
+    /// Example plugin, the tool it's for, where that tool lives, and what the plugin gives you.
+    static let plugins: [(id: String, tool: String, paths: [String], gives: String)] = [
+        ("rex", "Rex", ["bin/rex", "/Applications/Rex.app"], "your agents in the bar, the one waiting on you first"),
+        ("herdr", "herdr", ["bin/herdr"], "your agents in the bar, the one waiting on you first"),
+        ("docker", "Docker", ["bin/docker", "/Applications/Docker.app", "/Applications/OrbStack.app"], "start, stop and read logs from the bar"),
+    ]
+    /// Where command-line tools live on a Mac, for a GUI app whose PATH is short. "~" is the home directory.
+    static let binDirectories = ["/opt/homebrew", "/usr/local", "~/.local", "~"]
+
+    /// Offers for this Mac, most useful first. `exists` checks a path (injected for tests).
+    public static func find(home: String, installedPlugins: Set<String>,
+                            exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [SetupSuggestion] {
+        func expand(_ p: String) -> String { p.hasPrefix("~") ? home + p.dropFirst() : p }
+        var out: [SetupSuggestion] = []
+        for p in plugins where !installedPlugins.contains(p.id) {
+            let found = p.paths.contains { path in
+                path.hasPrefix("bin/") ? binDirectories.contains { exists(expand($0) + "/" + path) } : exists(path)
+            }
+            guard found else { continue }
+            out.append(.init(id: p.id, title: "Add the \(p.tool) Plugin", detail: "You use \(p.tool): \(p.gives)",
+                             tip: Tip(feature: "setup-\(p.id)", text: "You use \(p.tool) · type", examples: [p.id])))
+        }
+        let agents = SkillSetup.agents.filter { exists(home + "/" + $0.folder) }
+        if !agents.isEmpty, !agents.contains(where: { exists(home + "/" + $0.folder + "/skills/euclid/SKILL.md") }) {
+            let names = agents.map(\.name).joined(separator: " and ")
+            out.append(.init(id: "skill", title: "Teach \(names) Your Euclid",
+                             detail: "Then ask it to \"change my Euclid hotkey\" or \"add my PRs to Euclid\"",
+                             tip: Tip(feature: "setup-skill", text: "Ask \(agents[0].name) to change Euclid for you · type", examples: ["teach"])))
+        }
+        return out
+    }
+}

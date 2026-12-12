@@ -77,6 +77,7 @@ with `euclid-bar --plugin add <name>`:
 | `kill-process` *(plugin)* | Your processes, busiest first, refreshing live; `↵` quits one, `↵` again force-quits; `kill chrome` finds one |
 | `docker` *(plugin)* | Your containers, live: logs (live too), a shell, open its port, start, stop, restart |
 | `herdr` *(plugin)* | Your [herdr](https://herdr.dev) coding agents, live: the one waiting on you longest first, with what it asks (`needs you (12 min) · Edit app.ts?`) or what it's working on. `↵` on one that needs you answers it: its own choices, one key each (`1. Yes`, `y`), your last answer marked, or type a reply; *Answer All* when several wait. The badge says `1 needs you · 2 working` (click: answer them); a notification says what it asks, and `nudge = "10"` sends one more after 10 minutes ([how-to](docs/herdr.md)) |
+| `rex` *(plugin)* | Your coding agents in [Rex](https://www.superlogical.com/rex), from the status each one reports: the ones waiting on you first, with what they ask (`needs you · asks permission · Run npm test?`). `↵` jumps to its block; the badge says `1 needs you · 2 working` (click: jump to it). `euclid-bar --plugin add rex` |
 | `claude-sessions` *(plugin)* | Your recent Claude Code sessions by title, folder and age; `↵` resumes one where you left it (its herdr pane if it's running there, else a new tab) |
 
 **Without opening the panel.** Type a snippet's keyword in any app and it turns into the snippet
@@ -188,7 +189,10 @@ Then press **`⌥Space`**. Euclid updates itself, so `brew upgrade` skips it. Or
    Installed before v1.2? Updates keep your copy at `/Applications/euclid-bar.app`; rename it to
    `Euclid.app` in Finder whenever you like (settings, permissions and updates carry over).
 4. Press **`⌥Space`**. The 🧠 in your menu bar has *Edit Config…*, *Check for Updates…*,
-   *Install Updates Automatically*, *Send Feedback…* and *Quit*. Typing `update` in the bar finds the two update items.
+   *Install Updates Automatically*, *Send Feedback…* and *Quit*. Typing `update` in the bar finds the update items.
+
+**Beta**: want every change as it lands, about daily? Type `beta` in the bar (*Join the Euclid Beta*) or run
+`euclid-bar --beta on`. `--beta off` goes back to stable releases; you keep your build until the next one passes it.
 
 **Permissions** (asked only when needed). Type `permissions` to see what's allowed and what's
 missing; `↵` opens the right pane in System Settings. The footer only mentions it when something
@@ -522,6 +526,9 @@ euclid-bar --tool search_browser_history query="rebase" | head
 euclid-bar --tool euclid_shortcuts                  # your ⌘/ list, in the terminal
 ```
 
+No MCP? `euclid-bar --skill setup` writes a skill for Claude Code and Codex (`~/.claude/skills/euclid/`,
+`~/.codex/skills/euclid/`) that teaches them the same commands from the shell; `--skill show` prints it.
+
 Connected agents also learn your Euclid setup as they start: ask "open Euclid with ⌥Space" or
 "add my GitLab MRs to Euclid" and they read your files, edit them and check the change. In
 Claude Code, `/mcp__euclid__settings` and `/mcp__euclid__plugin` do the same as slash commands.
@@ -537,6 +544,7 @@ share = ["clipboard", "notes", "history"]   # the default; [] shares none of the
 
 A plugin is a folder in `~/.config/euclid/plugins/` with a `plugin.toml` and a script in any
 language that prints one JSON object per line. No SDK, no build step: save it and it's live.
+The whole format is written down: [the Euclid plugin protocol](docs/plugin-protocol.md).
 
 ```toml
 # ~/.config/euclid/plugins/tokens/plugin.toml

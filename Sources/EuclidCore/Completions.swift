@@ -29,6 +29,8 @@ public enum Completions {
         ("--plugin", "add or list plugins"),
         ("--try-plugin", "run a plugin once and show its rows"),
         ("--pick", "pick a line from stdin in the panel (dmenu)"),
+        ("--skill", "teach Claude Code and Codex to drive Euclid"),
+        ("--beta", "get every build as it lands, or go back to stable"),
         ("--check-config", "check config.toml and plugins"),
         ("--mcp", "the MCP server for coding agents"),
         ("--completions", "print this completion script"),
