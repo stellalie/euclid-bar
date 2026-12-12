@@ -1452,7 +1452,7 @@ final class LauncherViewController: NSViewController {
             case .plugin(let e)?:
                 let i = e.item
                 list.append(H(key: "↵", label: e.ask != nil ? "Ask" : Self.enterLabel(i)))
-            case .command(let c)? where c.kind == .toggleAutoInstall || c.kind == .toggleExpansion || c.kind == .toggleOpenAtLogin
+            case .command(let c)? where c.kind == .toggleAutoInstall || c.kind == .toggleBeta || c.kind == .toggleExpansion || c.kind == .toggleOpenAtLogin
                 || c.kind == .toggleDiagnostics: list.append(H(key: "↵", label: c.accessory == "On" ? "Turn off" : "Turn on"))
             case nil, .header?: break
             default: list.append(H(key: "↵", label: "Run"))

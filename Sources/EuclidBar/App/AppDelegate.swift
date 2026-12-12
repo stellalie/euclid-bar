@@ -293,6 +293,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let u = url.url { NSWorkspace.shared.open(u) }
     }
 
+    /// Joins or leaves the dev channel (`BetaCommand`): config.toml is edited, the reload switches the feed.
+    private func toggleBeta() {
+        let updates = config.current.config.updates
+        guard let problem = config.edit(text: { text in
+            BetaCommand.run([updates.channel == .dev ? "off" : "on"], configText: text, current: updates).newText
+        }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn't change the beta"
+        alert.informativeText = problem
+        NSApp.activate()
+        alert.runModal()
+    }
+
     /// Flips `[updates] auto_install` in config.toml; the reload applies it everywhere.
     @objc private func toggleAutoInstall() {
         let updates = config.current.config.updates
@@ -358,6 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .whatsNew:
             panel.hide()
             if let url = URL(string: SettingsGuide.changelogURL) { NSWorkspace.shared.open(url) }
+        case .toggleBeta:
+            toggleBeta()
         case .toggleAutoInstall:
             toggleAutoInstall()
         case .toggleExpansion:

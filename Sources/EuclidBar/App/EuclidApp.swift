@@ -17,6 +17,14 @@ enum EuclidApp {
             }
             print(script, terminator: ""); exit(0)
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--beta") { exit(BetaCLI.run(Array(CommandLine.arguments.dropFirst(i + 1)))) }
+        if let i = CommandLine.arguments.firstIndex(of: "--skill") {
+            let cli = Bundle.main.executablePath ?? "/Applications/Euclid.app/Contents/MacOS/euclid-bar"
+            let r = SkillSetup.run(Array(CommandLine.arguments.dropFirst(i + 1)), home: FileManager.default.homeDirectoryForCurrentUser,
+                                   cli: cli, configDirectory: ProjectScanner.abbreviate(EuclidPaths().configDirectory.path))
+            if r.status == 0 { print(r.output) } else { FileHandle.standardError.write(Data((r.output + "\n").utf8)) }
+            exit(r.status)
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--theme") { exit(ThemeCLI.run(Array(CommandLine.arguments.dropFirst(i + 1)))) }
         if let i = CommandLine.arguments.firstIndex(of: "--tool") { exit(AgentServer.tool(Array(CommandLine.arguments.dropFirst(i + 1)))) }
         if let i = CommandLine.arguments.firstIndex(of: "--ai") { exit(AppleAI.run(Array(CommandLine.arguments.dropFirst(i + 1)))) }
