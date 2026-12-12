@@ -90,3 +90,26 @@ import Testing
         #expect(readme.contains("](docs/plugin-protocol.md)"))
     }
 }
+
+@Suite struct SetupSuggestionsTests {
+    @Test func offersWhatFitsThisMac() {
+        let have: Set<String> = ["/opt/homebrew/bin/rex", "/Applications/OrbStack.app", "/Users/me/.claude"]
+        let found = SetupSuggestions.find(home: "/Users/me", installedPlugins: ["docker"], exists: { have.contains($0) })
+        #expect(found.map(\.id) == ["rex", "skill"])     // Docker's plugin is in already; no herdr here
+        #expect(found[0].title == "Add the Rex Plugin")
+        #expect(found[0].tip.text == "You use Rex · type" && found[0].tip.examples == ["rex"])
+        #expect(found[1].title == "Teach Claude Code Your Euclid")
+        // Set up: nothing left to offer.
+        let done = have.union(["/Users/me/.claude/skills/euclid/SKILL.md"])
+        #expect(SetupSuggestions.find(home: "/Users/me", installedPlugins: ["rex", "docker"], exists: { done.contains($0) }).isEmpty)
+        // Only the app, in ~/.local/bin, or nothing at all.
+        #expect(SetupSuggestions.find(home: "/Users/me", installedPlugins: [], exists: { $0 == "/Applications/Rex.app" }).map(\.id) == ["rex"])
+        #expect(SetupSuggestions.find(home: "/Users/me", installedPlugins: [], exists: { $0 == "/Users/me/.local/bin/herdr" }).map(\.id) == ["herdr"])
+        #expect(SetupSuggestions.find(home: "/Users/me", installedPlugins: [], exists: { _ in false }).isEmpty)
+    }
+
+    /// Every offer can be carried out: a plugin Euclid ships, or the skill.
+    @Test func everyOfferIsInstallable() {
+        for p in SetupSuggestions.plugins { #expect(PluginGuide.examples[p.id] != nil, "\(p.id) isn't an example plugin") }
+    }
+}
