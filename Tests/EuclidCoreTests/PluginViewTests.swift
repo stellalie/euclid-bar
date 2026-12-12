@@ -1011,6 +1011,17 @@ import Testing
         let loaded = try ConfigLoader.parse(toml)
         #expect(loaded.issues.isEmpty, "\(loaded.issues)")
         #expect(loaded.config.pluginSettings["herdr"] == ["app": "Ghostty", "notify": "true", "nudge": "10", "mute": "30", "quiet": "22-8"])
+        // Every other example on the page loads too, and its actions call herdr-run the way it takes them.
+        for block in doc.components(separatedBy: "```toml\n").dropFirst().dropFirst() {
+            let example = try ConfigLoader.parse(try #require(block.components(separatedBy: "```").first))
+            #expect(example.issues.isEmpty, "\(example.issues)")
+            #expect(example.config.actions.count == 2)
+            for action in example.config.actions {
+                let words = action.run.split(separator: " ")
+                #expect(words.first == "herdr-run" && ["tab", "split", "split-down"].contains(String(words[1])), "\(action.run)")
+                #expect(DefaultScripts.herdrRun.contains("herdr-run \(words[1])"))
+            }
+        }
     }
 
     /// The `handoff` mod: ⇧⌘A hands the selected result to the agent CLI, in its folder, as text only.
