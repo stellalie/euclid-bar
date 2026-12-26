@@ -128,7 +128,7 @@ enum ScreensRenderer {
         vc.demoSelect(row: 1)
         try step("Updates: check now, or let them install automatically", hold: 1.8, name: "updates")
 
-        vc.commands += AppCommand.licence(summary: "Unregistered", licensed: false)
+        vc.commands += AppCommand.licence(summary: "Unregistered", licensed: false, work: true)
         vc.licenceNote = "Unregistered"
         vc.notice = "Your 30-day trial is over. Euclid keeps working; search “licence” to buy or register."
         vc.demoSetQuery("")

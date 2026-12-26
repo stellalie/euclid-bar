@@ -90,6 +90,48 @@ import Testing
         #expect(Evaluation.shouldRemind(state, publicKey: publicKey, betaEnds: start, now: start + 34 * day))
     }
 
+    @Test func workUseGetsThirtyDaysThenReminds() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let day: TimeInterval = 86_400
+        var state = LicenceState(firstRun: start)
+        state.setUse(.work, now: start + 20 * day)
+        #expect(Evaluation.status(state, publicKey: publicKey, now: start + 20 * day) == .trial(daysLeft: 30), "counts from the answer")
+        #expect(Evaluation.status(state, publicKey: publicKey, now: start + 50 * day) == .unregistered)
+        #expect(!Evaluation.shouldRemind(state, publicKey: publicKey, now: start + 49 * day))
+        #expect(Evaluation.shouldRemind(state, publicKey: publicKey, now: start + 50 * day))
+
+        state.setUse(.personal, now: start + 51 * day)
+        #expect(Evaluation.status(state, publicKey: publicKey, now: start + 51 * day) == .free)
+        #expect(!Evaluation.shouldRemind(state, publicKey: publicKey, now: start + 51 * day), "personal is never nagged")
+        state.setUse(.work, now: start + 52 * day)
+        #expect(Evaluation.status(state, publicKey: publicKey, now: start + 52 * day) == .unregistered, "switching doesn't restart it")
+
+        state.key = try ada.sign(with: seller)
+        #expect(Evaluation.status(state, publicKey: publicKey, now: start + 90 * day) == .licensed(ada))
+    }
+
+    @Test func asksAboutWorkOnceAfterTwoWeeks() throws {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let day: TimeInterval = 86_400
+        var state = LicenceState(firstRun: start)
+        #expect(!Evaluation.shouldAskAboutWork(state, publicKey: publicKey, now: start + 13 * day))
+        #expect(Evaluation.shouldAskAboutWork(state, publicKey: publicKey, now: start + 14 * day))
+        var licensed = state
+        licensed.key = try ada.sign(with: seller)
+        #expect(!Evaluation.shouldAskAboutWork(licensed, publicKey: publicKey, now: start + 14 * day))
+        state.setUse(.personal, now: start + 14 * day)
+        #expect(!Evaluation.shouldAskAboutWork(state, publicKey: publicKey, now: start + 400 * day), "never again")
+    }
+
+    @Test func stateFromBeforeTheQuestionStillLoads() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("euclid-licence-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"firstRun":"2026-11-01T00:00:00Z","key":"EUCLID-x.y"}"#.utf8).write(to: url)
+        let state = LicenceState.load(from: url)
+        #expect(state.key == "EUCLID-x.y")
+        #expect(state.use == nil && state.workSince == nil)
+    }
+
     @Test func stateIsSavedOnFirstLoad() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("euclid-licence-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: url) }

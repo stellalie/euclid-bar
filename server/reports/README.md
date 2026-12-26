@@ -20,7 +20,7 @@ Never queries, clipboard, file contents, config, or IDs. `/Users/<name>` becomes
 ## Where it goes
 
 `POST https://reports.lgtm.ninja/v1/report` → this Cloudflare Worker → one issue per bug, labelled
-`crash-report`, in the private `stellalie/euclid-bar` repo. Repeats comment on the open issue (up to 50);
+`crash-report`, in the public `stellalie/euclid-bar` repo (the privacy page says so). Repeats comment on the open issue (up to 50);
 a bug that comes back after its issue closed opens a new one that links the old. The Worker checks every
 field, caps sizes, allows 5 reports a minute per address, and keeps nothing. Sent text only appears inside
 code fences, so it can't @mention anyone or add markup.

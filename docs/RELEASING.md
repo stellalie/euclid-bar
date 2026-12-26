@@ -105,7 +105,9 @@ Without the env vars you get a locally signed, un-notarized build for testing.
 ## Licence keys
 
 Personal use is free, forever (Stella's call, 1 Nov 2026): `Evaluation.betaEnds` stays `nil`, so
-every install is free Personal and nothing nags. Business licences are for work use, sold through
+Personal installs are free and nothing nags. Work use is free for 30 days (26 Dec 2026): two weeks in,
+Euclid asks once "Do you use Euclid for work?" (`licence.json` keeps `use` and `workSince`), and after the
+30 days it shows "Unregistered" and a reminder every 3 days, never a lock. Business licences are sold through
 Paddle; the licence Worker at licences.lgtm.ninja issues them after checkout. Setting `betaEnds`
 to a date would bring back the 30-day trial and "Unregistered" reminders for installs after it.
 

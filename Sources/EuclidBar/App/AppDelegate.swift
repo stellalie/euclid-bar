@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var openAtLoginItem: NSMenuItem!
     private var licenceHeader: NSMenuItem!
     private var licenceItems: [NSMenuItem] = []
+    private var workItem: NSMenuItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make() // needed for ⌘C/⌘V/⌘A in the search field
@@ -71,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, andSelector: #selector(handleURL(_:reply:)),
             forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL)
         )
-        firstLaunch()
+        if !firstLaunch() { askAboutWorkIfDue() }
     }
 
     /// Opened straight from the disk image (or translocated from Downloads)? Say so before anything else:
@@ -94,15 +95,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Once per Mac: ask about reports, then open the panel with a welcome, so a menu-bar-only app
     /// doesn't start silently and people learn the hotkey.
-    private func firstLaunch() {
+    /// Returns whether this was the first launch.
+    private func firstLaunch() -> Bool {
         let asked = "askedAboutReports"
-        guard !UserDefaults.standard.bool(forKey: asked) else { return }
+        guard !UserDefaults.standard.bool(forKey: asked) else { return false }
         UserDefaults.standard.set(true, forKey: asked)
         askAboutReports()
         let hotkey = config.current.config.hotkey?.symbols ?? "⌥Space"
         panel.nextNotice = Self.welcome(hotkey: hotkey)
         NSApp.activate()
         panel.show()
+        return true
+    }
+
+    /// Once, two weeks in and only at launch, so it never interrupts typing: is this for work?
+    private func askAboutWorkIfDue() {
+        guard licensing.shouldAskAboutWork else { return }
+        showLicenceProblem(licensing.askAboutWork())
+        updateLicence()
     }
 
     /// One footer line (fits 680 pt): how to come back, and that typing is all it takes. Settings live in
@@ -123,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let alert = NSAlert()
         alert.messageText = "Help make Euclid better?"
-        alert.informativeText = "If Euclid crashes, send the crashed code's stack and versions. Once a day, send a random "
+        alert.informativeText = "If Euclid crashes, send the crashed code's stack and versions to our public bug tracker. Once a day, send a random "
             + "install ID and versions so installs can be counted. Never your searches, clipboard, files or config. "
             + "Change it any time in the menu bar icon, or under [privacy] in config.toml."
         alert.accessoryView = box
@@ -160,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateLicence() {
         let settings = config.current.config
         panel.commands = AppCommand.updates(settings.updates, version: Updater.version, enabled: updater.isEnabled)
-            + (licensing.isEnabled ? AppCommand.licence(summary: licensing.summary, licensed: licensing.isLicensed) : [])
+            + (licensing.isEnabled ? AppCommand.licence(summary: licensing.summary, licensed: licensing.isLicensed, work: licensing.isWork) : [])
             + [.permissions(missingPermissions()), .expansion(enabled: settings.expansionEnabled)]
             + (LoginItem.isAvailable ? [.openAtLogin(enabled: LoginItem.isEnabled(default: settings.openAtLogin))] : [])
             + [.diagnostics(crashReports: settings.crashReports, usagePing: settings.usagePing)]
@@ -173,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         licenceHeader.isHidden = !licensing.isEnabled
         licenceHeader.title = "Licence · \(licensing.summary)"
         for item in licenceItems { item.isHidden = !licensing.isEnabled || licensing.isLicensed }
+        workItem.state = licensing.isWork ? .on : .off
     }
 
     private func missingPermissions() -> [Permissions.Need] {
@@ -230,7 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(licenceSeparator)
         licenceHeader = .sectionHeader(title: "Licence")
         menu.addItem(licenceHeader)
+        workItem = menu.addItem(withTitle: "Use Euclid for Work", action: #selector(toggleWork), keyEquivalent: "")
+        workItem.toolTip = "Free for 30 days at work, then a one-time licence. Personal use is free."
         licenceItems = [
+            workItem,
             menu.addItem(withTitle: "Buy Licence…", action: #selector(buyLicence), keyEquivalent: ""),
             menu.addItem(withTitle: "Enter Licence Key…", action: #selector(enterLicence), keyEquivalent: ""),
         ]
@@ -260,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Check for Updates…": "arrow.down.circle",
             "Install Updates Automatically": "arrow.triangle.2.circlepath",
             "Share Anonymous Diagnostics": "stethoscope",
+            "Use Euclid for Work": "briefcase",
             "Buy Licence…": "cart",
             "Enter Licence Key…": "key",
             "Send Feedback…": "exclamationmark.bubble",
@@ -277,6 +292,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func enterLicence() {
         if licensing.promptForKey() { updateLicence() }
+    }
+
+    @objc private func toggleWork() {
+        showLicenceProblem(licensing.setUse(licensing.isWork ? .personal : .work))
+        updateLicence()
+    }
+
+    private func showLicenceProblem(_ problem: String?) {
+        guard let problem else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn't save that"
+        alert.informativeText = problem
+        NSApp.activate()
+        alert.runModal()
     }
 
     @objc private func checkForUpdates() {
@@ -424,6 +453,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .buyLicence:
             panel.hide()
             buyLicence()
+        case .toggleWork:
+            toggleWork()
         case .enterLicence:
             panel.hide()
             enterLicence()
