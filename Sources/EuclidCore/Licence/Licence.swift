@@ -61,14 +61,16 @@ public struct Licence: Codable, Equatable, Sendable {
     }
 }
 
-/// Personal use is free, forever: with `betaEnds` nil every install is `.free` and nothing nags.
-/// Business licences are an honour system for work use. The 30-day evaluation below only applies
-/// if `betaEnds` is ever set; it never locks anything, it just shows "Unregistered" and reminds.
+/// Personal use is free, forever, and nothing nags. Work use is free for 30 days, then needs a Business
+/// licence: an honour system, asked once (`shouldAskAboutWork`). An unpaid work install never locks, it
+/// just shows "Unregistered" and reminds. `betaEnds` would put new Personal installs on the same trial.
 public enum Evaluation {
     /// nil: Personal is free for everyone (the current model). A date would give installs after it
     /// the trial, while earlier installs keep Personal free.
     public static let betaEnds: Date? = nil
     public static let days = 30
+    /// How long someone uses Euclid before it asks whether that's for work.
+    public static let askAfter: TimeInterval = 14 * 86_400
     /// The gap between reminders once the trial is over.
     public static let reminderInterval: TimeInterval = 3 * 86_400
 
@@ -82,9 +84,21 @@ public enum Evaluation {
 
     public static func status(_ state: LicenceState, publicKey: Data, betaEnds: Date? = betaEnds, now: Date = Date()) -> Status {
         if let key = state.key, let licence = try? Licence.verify(key, publicKey: publicKey) { return .licensed(licence) }
-        if betaEnds.map({ state.firstRun < $0 }) ?? true { return .free }
-        let used = Int(now.timeIntervalSince(state.firstRun) / 86_400)
+        let start: Date
+        if state.use == .work {
+            start = state.workSince ?? state.firstRun
+        } else {
+            if betaEnds.map({ state.firstRun < $0 }) ?? true { return .free }
+            start = state.firstRun
+        }
+        let used = Int(now.timeIntervalSince(start) / 86_400)
         return used < days ? .trial(daysLeft: days - max(used, 0)) : .unregistered
+    }
+
+    /// Whether to ask "do you use Euclid for work?": once, after two weeks, and never with a licence in.
+    public static func shouldAskAboutWork(_ state: LicenceState, publicKey: Data, betaEnds: Date? = betaEnds, now: Date = Date()) -> Bool {
+        guard state.use == nil, status(state, publicKey: publicKey, betaEnds: betaEnds, now: now) == .free else { return false }
+        return now.timeIntervalSince(state.firstRun) >= askAfter
     }
 
     /// Whether to remind now: unregistered, and none shown in the last few days.
@@ -97,14 +111,28 @@ public enum Evaluation {
 
 /// What Euclid remembers about licensing, in `licence.json` in the data folder.
 public struct LicenceState: Codable, Equatable, Sendable {
+    public enum Use: String, Codable, Sendable { case personal, work }
+
     public var firstRun: Date
     public var key: String?
     public var lastReminder: Date?
+    /// What they said they use Euclid for; nil until they answer.
+    public var use: Use?
+    /// When the work trial started. Kept when they switch back, so switching can't restart it.
+    public var workSince: Date?
 
-    public init(firstRun: Date = Date(), key: String? = nil, lastReminder: Date? = nil) {
+    public init(firstRun: Date = Date(), key: String? = nil, lastReminder: Date? = nil, use: Use? = nil, workSince: Date? = nil) {
         self.firstRun = firstRun
         self.key = key
         self.lastReminder = lastReminder
+        self.use = use
+        self.workSince = workSince
+    }
+
+    /// Records the answer; the first "work" starts the 30 days.
+    public mutating func setUse(_ use: Use, now: Date = Date()) {
+        self.use = use
+        if use == .work, workSince == nil { workSince = now }
     }
 
     /// The saved state, or a fresh one (trial starting now) that's saved straight away.

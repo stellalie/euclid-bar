@@ -2,7 +2,7 @@ import EuclidCore
 
 /// Something euclid-bar itself does, found by searching like anything else ("update").
 struct AppCommand: Equatable {
-    enum Kind: String { case checkForUpdates, whatsNew, setUp, toggleBeta, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, permissions, changeSettingsWithAI, fixSettings }
+    enum Kind: String { case checkForUpdates, whatsNew, setUp, toggleBeta, toggleAutoInstall, toggleExpansion, toggleOpenAtLogin, toggleDiagnostics, buyLicence, enterLicence, toggleWork, permissions, changeSettingsWithAI, fixSettings }
     let kind: Kind
     let title: String
     var detail = ""
@@ -69,12 +69,14 @@ struct AppCommand: Equatable {
     }
 
     /// Buying and registering, until a licence is in.
-    static func licence(summary: String, licensed: Bool) -> [AppCommand] {
+    static func licence(summary: String, licensed: Bool, work: Bool) -> [AppCommand] {
         guard !licensed else { return [] }
         return [
             AppCommand(kind: .buyLicence, title: "Buy Euclid Licence", detail: "\(summary) · opens lgtm.ninja/euclid",
                        symbol: "cart"),
             AppCommand(kind: .enterLicence, title: "Enter Licence Key", detail: summary, symbol: "key"),
+            AppCommand(kind: .toggleWork, title: "Use Euclid for Work", detail: "Free for 30 days, then a licence · personal use is free",
+                       symbol: "briefcase", accessory: work ? "On" : "Off"),
         ]
     }
 }

@@ -1,5 +1,5 @@
 // Receives Euclid's opt-in crash and error reports (`[privacy] crash_reports = true`)
-// and files each bug as one issue labelled `crash-report` in the private repo.
+// and files each bug as one issue labelled `crash-report` in the public euclid-bar repo.
 // Repeats of the same bug (same fingerprint) become a comment on its open issue.
 // Reports aren't stored here: no IPs, no logs beyond Cloudflare's defaults.
 // Also takes the opt-in daily usage ping (`[privacy] usage_ping = true`): see pings.js.
